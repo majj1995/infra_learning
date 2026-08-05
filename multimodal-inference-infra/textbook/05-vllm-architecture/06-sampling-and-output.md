@@ -24,7 +24,7 @@
 | --- | --- | --- |
 | `SamplingParams` / `SamplingMetadata` | 请求约束/runner batch | temperature、top-k/top-p、penalty、seed、logprobs |
 | `Sampler` | device sampling | processed logits → sampled ids，可选 logprobs |
-| `ModelRunnerOutput` | Worker→Core | `req_ids`、sampled token ids、logprob tensors |
+| `ModelRunnerOutput` | Runner→Core 直接返回；`mp` 时 output-rank IPC | `req_ids`、sampled token ids、logprob tensors |
 | `EngineCoreOutput` | Core→frontend | 新 token ids、finish/stop reason、事件/统计 |
 | `RequestOutput` | frontend generation API | 增量或累计文本、token/logprob、finished |
 | SSE chunk | HTTP wire | role/content delta、finish reason、usage，最终 `[DONE]` |
@@ -41,7 +41,7 @@ Sampler 的概念顺序是：可选记录 raw logprobs → logits 转 FP32 → a
 
 ## 状态变化
 
-Worker 不拥有完成语义：它只返回 sampled ids。Core 的 `Request` 在每轮 append token 后从 running 继续 running，或进入 finished 状态并释放 KV/encoder 引用。frontend 的 `RequestState` 同时推进 detokenizer offset、输出计数与 collector queue，收到 finished output 后删除。
+Runner 不拥有完成语义：它只返回 sampled ids。canonical `uni` 中 runner/sampler 与 Core 同进程，但状态所有权仍分开；`mp` 时才有 output-rank 跨进程返回。Core `Request` 在每轮 append token 后继续 running 或进 finished 并释放 KV/encoder 引用。frontend `RequestState` 收到带 finish reason 的完成输出后删除，不依赖 Core→Runner `finished_req_ids`。
 
 顺序约束是先由 Core 接受/更新 token，再向 frontend 发布；否则 abort、stop 与 cache 回收会出现竞态。流式 backpressure 属于 frontend/network 域，不应改写已经完成的 model sample，但会拉长用户观测到的 ITL/E2E。
 
@@ -74,7 +74,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
     %% pinned: vLLM v0.18.0, commit bcf2be9
-    participant W as Worker/Sampler
+    participant W as UniProc Runner/Sampler
     participant C as Engine Core
     participant O as OutputProcessor
     participant S as SSE generator
@@ -91,6 +91,7 @@ sequenceDiagram
     O-->>S: final text delta + finish reason
     S-->>U: final data chunk
     S-->>U: data [DONE]
+    Note over W,C: canonical W and C are objects in one EngineCoreProc
 ```
 
 第一图直接依据锁定 [`sampler.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/sample/sampler.py)、[`scheduler.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/core/sched/scheduler.py) 与 [`output_processor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/output_processor.py)，第二图再接到锁定 [OpenAI chat serving](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/entrypoints/openai/chat_completion/serving.py)；入口统一登记在[来源表](../../reference/source-registry.md)。
@@ -112,6 +113,7 @@ sequenceDiagram
 
 - sampler 直接返回文本；它首先返回 token ids，文本由 frontend 增量解码。
 - `ModelRunnerOutput.finished` 决定请求结束；完成/停止权威在 Core 更新逻辑。
+- Runner 一定是独立 worker 进程；canonical `uni` 是 Core 进程内直调。
 - `y3` 还要额外 forward 才能输出；它已由上一轮以 `y2` 为输入的 forward 采样。
 - 每个 sampled token 都立即产生非空 SSE content；role、Unicode 与 stop 缓冲会打破一一对应。
 - logprob 只有一个口径；raw logits 与 processors 后分布语义不同。

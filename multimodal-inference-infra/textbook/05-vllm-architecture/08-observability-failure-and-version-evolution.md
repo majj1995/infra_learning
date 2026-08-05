@@ -14,9 +14,9 @@
 
 ## 调用入口
 
-观测从 API route 接收 request id/arrival 开始，经 `AsyncLLM` frontend state、ZMQ request、Core `Request`/scheduler iteration、Executor future/worker rank、`ModelRunnerOutput`、`EngineCoreOutput`、`OutputProcessor` 到 SSE write。正常和异常路径都必须沿同一 id 串联。
+观测从 API route 接收 request id/arrival 开始，经 `AsyncLLM` frontend state、ZMQ request、Core `Request`/scheduler iteration、Executor future/runner、`ModelRunnerOutput`、`EngineCoreOutput`、`OutputProcessor` 到 SSE write。canonical `uni` 的 wrapper/runner 在 `EngineCoreProc` 内；`world_size>1`/显式 `mp` 才增 worker rank 进程与 RPC 边界。正常和异常路径都必须沿同一 id 串联。
 
-取消入口在 `AsyncLLM.generate()`：consumer 取消或生成器退出时触发 abort，把请求送到 Core 清理。Engine Core process failure 通过 client/IPC 影响 frontend；worker/collective/forward failure先影响 executor call，再由 Core failure path向外传播。具体重试策略属于部署层，不应假定 vLLM 会透明重放已部分流式返回的请求。
+取消入口在 `AsyncLLM.generate()`：consumer 取消或生成器退出时触发 abort，把请求送到 Core 清理。Engine Core process failure 通过 client/IPC 影响 frontend。`uni` 中 forward failure 在 Core 进程的 executor call/future 上暴露；`mp` 中 worker/collective failure 先跨 RPC 返回 Core。具体重试策略属于部署层，不应假定 vLLM 会透明重放已部分流式返回的请求。
 
 ## 关键对象
 
@@ -25,7 +25,7 @@
 | API/processor | arrival、media/processor duration、request id | TTFT 高但 Core 未见请求 | 媒体获取与模板/processor |
 | ZMQ/Core ingress | send/receive time、queue depth | frontend 已登记、Core 无状态 | IPC/process health |
 | Scheduler/KV | waiting/running、scheduled tokens、KV usage、preempt | 长尾、无 worker work | budget、容量、prefix/encoder admission |
-| Executor/Worker | iteration/future、rank、forward/collective duration | Core 已调度但无 output | rank crash、collective、OOM |
+| Executor/Runner | iteration/future、forward duration；`mp` 时 rank/collective | Core 已调度但无 output | `uni` forward/OOM；`mp` rank crash/collective |
 | Sampler/Core output | sample time、token ids、finish reason | hidden state 完成但无 token | constraints、stop/update |
 | Frontend/SSE | detokenize、queue、write time、disconnect | Core 有 token但客户端延迟 | backpressure、事件循环、断连 |
 
@@ -35,7 +35,7 @@
 
 正常 `R` 的 trace 至少含：API arrival/render，Core admit，首轮 schedule，encoder/Prefill，sample `y1`，Core update，frontend detokenize/SSE，随后 `y2,y3`，finish/free。每段用 request id、iteration id（如可用）与 rank 关联；跨进程时不要依赖单机日志行顺序推断因果。
 
-客户端在 `y1` 后断开时，frontend 生成器取消并发 abort；Core 若仍有 `R`，应从 waiting/running 集合移除并释放 KV/encoder 引用，Worker 在后续 scheduler delta 中移除 persistent row。若故障发生在 Worker collective，Core iteration 可能整体失败，不能只对某个 token 进行“无副作用重试”，因为各 rank/cache 进度可能不一致。
+客户端在 `y1` 后断开时，frontend 生成器取消并发 abort；Core 若仍有 `R`，应从 waiting/running 集合移除并释放 KV/encoder 引用，runner 在后续 `finished_req_ids` delta 中移除 persistent row。frontend 自身则按 abort/完成输出清理。若 `mp` 故障发生在 worker collective，Core iteration 可能整体失败，不能只对某 token 做“无副作用重试”，因为各 rank/cache 进度可能不一致。
 
 版本审计时先锁 tag/commit，再从 route 沿调用链重走到 SSE。类名相同不证明语义相同；环境变量默认值、runner 选择、process boundary 和 output schema 都是漂移点。
 
@@ -61,12 +61,14 @@ flowchart LR
         OE --> OW[workers]
     end
     subgraph NEW[Current v0.18.0 V1 source-of-truth]
-        NA[API server<br/>AsyncLLM + OutputProcessor] -->|ZMQ| NC[Engine Core<br/>Scheduler + KV/Encoder managers]
-        NC --> NX[Executor]
-        NX --> NW[one worker per device<br/>Model Runner]
+        NA[API server<br/>AsyncLLM + OutputProcessor] -->|ZMQ| NC[EngineCoreProc<br/>Scheduler + KV/Encoder managers]
+        NC --> NU[UniProcExecutor direct call]
+        NU --> NW[WorkerWrapperBase + GPUWorker<br/>Model Runner in Core process]
         NW --> NC
         NC -->|ZMQ EngineCoreOutput| NA
     end
+    NC -.world size above 1 or explicit mp.-> MP[MultiprocExecutor]
+    MP -.collective RPC.-> MWP[worker rank processes]
     OE -.design history / RFC, not current ownership.-> NC
     click NC "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/arch_overview.md" "v0.18.0 current architecture overview"
     click OA "https://github.com/vllm-project/vllm/issues/8779" "official V1 RFC history"
@@ -78,10 +80,11 @@ sequenceDiagram
     participant U as Client
     participant F as Frontend
     participant C as Engine Core
-    participant W as Worker ranks
+    participant W as UniProc Runner
+    participant M as mp Worker ranks
     U->>F: request R
     F->>C: EngineCoreRequest(request id)
-    C->>W: SchedulerOutput(iteration)
+    C->>W: direct SchedulerOutput call
     alt normal
         W-->>C: ModelRunnerOutput
         C-->>F: token + timing + finish
@@ -91,31 +94,37 @@ sequenceDiagram
         F->>C: abort(request id)
         C->>C: remove + release KV/encoder refs
         C->>W: finished request delta
-    else worker/collective fails
-        W--xC: executor error
+    else canonical uni forward fails
+        W--xC: same-process executor error
+        C--xF: engine failure propagated
+        F--xU: request/stream error
+    else mp worker/collective fails
+        M--xC: RPC/executor error
         C--xF: engine failure propagated
         F--xU: request/stream error
     end
 ```
 
-第一图以锁定 [v0.18.0 Architecture Overview](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/arch_overview.md) 为当前事实、以官方 [V1 RFC](https://github.com/vllm-project/vllm/issues/8779) 为历史背景；第二图依据锁定 [`async_llm.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/async_llm.py) 与 [`core.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core.py) 描述 request trace。入口统一登记在[来源表](../../reference/source-registry.md)。
+第一图以锁定 [`parallel.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/config/parallel.py)、[`uniproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py) 与 [`multiproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py) 为当前执行边界，以官方 [V1 RFC](https://github.com/vllm-project/vllm/issues/8779) 为历史背景；第二图依据 `async_llm.py` 与 `core.py` 描述 trace/failure 分支。
 
 ## 源码入口
 
 - `vllm/v1/engine/async_llm.py` 与 `vllm/v1/engine/output_processor.py`：frontend lifecycle/abort/output
 - `vllm/v1/engine/core.py`：Core process、busy loop 与 failure boundary
+- `vllm/config/parallel.py`、`vllm/v1/executor/uniproc_executor.py`、`multiproc_executor.py`：默认与条件进程边界
 - `vllm/v1/core/sched/scheduler.py`：request state、schedule/update/free
 - `docs/design/arch_overview.md`：当前进程架构；官方 V1 RFC 仅作历史背景
 - 当前/历史的版本化入口见[来源登记表](../../reference/source-registry.md)。
 
 ## 实验
 
-状态：`Syntax/Logic Checked`（trace/runbook）/ `Hardware Required`（真实故障与性能）。运行[调度模拟器](../../labs/scheduling_simulator/simulator.py)，保存每轮 waiting/running/scheduled/done 状态，把一次容量不足解释为 Core 侧证据；再按[指标规范](../../reference/metrics.md)为 API、Core、Worker、SSE 各列一个 timestamp。不要把模拟器输出标成 vLLM 实测，也不要在无 supervisor/多进程环境时声称验证了故障恢复。
+状态：`Syntax/Logic Checked`（trace/runbook）/ `Hardware Required`（真实故障与性能）。Task 9 将提供 [benchmark summarizer](../../labs/benchmark/summarize.py)，按[指标规范](../../reference/metrics.md)聚合 API、Core、Runner、SSE 证据；该脚本是分阶段依赖，本 Task 不创建占位实现。在无 supervisor/多进程环境时不声称验证真实故障恢复。
 
 ## 常见误区
 
 - GPU utilization 低就能定位 scheduler；还可能是 processor、IPC、collective、graph fallback 或 backpressure。
 - HTTP 断开会自动释放所有跨进程状态；需要沿 abort 与后续 worker delta 验证收敛。
+- canonical 的 forward 故障必先经 worker IPC；默认 `uni` 中 runner 与 Core 同进程，只有 `mp` 才有 worker/RPC 故障边界。
 - Worker 的一个 rank 可独立重试本轮；collective 与 rank-local cache 可能已部分推进。
 - 最新版本号足以复现；还需完整 commit、runner 默认、model/backend/config 与 workload。
 - V1 RFC 图就是 v0.18.0 当前实现；RFC 是历史设计资料，当前源码/文档优先。

@@ -2,7 +2,7 @@
 
 ## 学习目标
 
-- 把 DP、TP、PP 的进程/通信边界接回单请求 Engine Core→Executor→Worker 主线。
+- 把 DP frontend 选择的请求数据面与 coordinator 的统计/wave 控制面分开，再接回 TP/PP worker 主线。
 - 区分 `torch.compile` 捕获的模型计算、attention custom op、CUDA Graph 与图外 sampling。
 - 把量化定位为权重/算子/KV 的后端能力，而非 scheduler 语义。
 
@@ -14,7 +14,9 @@
 
 ## 调用入口
 
-API server 仍把 `EngineCoreRequest` 送往某个 DP rank 对应的 Engine Core；DP>1 时 coordinator 参与路由/协调。每个 Engine Core 绑定的 worker 数为 `TP×PP`，Executor 用 collective RPC 调用所有相关 workers。TP 在一层内部切分权重/计算并 collective，PP 在 stage 间传递 activation，末 stage/output rank 才形成 logits 与采样输出。
+DP frontend client 从 coordinator 发布的 waiting/running counts 中选 `chosen_engine`（内置 LB 评分将 waiting 权重设为 4），然后用 `_send_input(ADD, request, chosen_engine)` 把 `EngineCoreRequest` **直接**送到对应 Engine Core。`DPCoordinator` 不代理 request/output；它收集各 Core queue counts、向 frontend 发布 counts/wave，接收 frontend `FIRST_REQ` 信号，并向 Core 广播 `START_DP_WAVE`。
+
+每个 Engine Core 绑定的 worker rank 数为 `TP×PP`，这一分布式分支使用 `MultiprocExecutor` 的 collective RPC。TP 在层内切分权重/计算并 collective，PP 在 stage 间传 activation，末 stage/output rank 才形成输出。
 
 设备模型加载时，compile config 决定哪些子图交给 `torch.compile`；attention 被包装为 custom op，形成图边界并保留 vLLM 自己选择 attention backend 的控制。运行时可根据 batch descriptor 和捕获能力选择 FULL、PIECEWISE 或 NONE 的 CUDA Graph 路径，不能只凭配置名断言每次请求都 replay full graph。
 
@@ -22,7 +24,8 @@ API server 仍把 `EngineCoreRequest` 送往某个 DP rank 对应的 Engine Core
 
 | 机制 | 复制/切分什么 | 主要通信/边界 | 不改变什么 |
 | --- | --- | --- | --- |
-| DP | 完整模型与 Engine Core replica | 请求路由、跨 replica 协调 | 单 request 的 token/KV 状态机 |
+| DP data plane | 完整模型与 Engine Core replica | frontend 按 published counts 选 Core 并直发 ADD/直收 output | 单 request 的 token/KV 状态机 |
+| DP control plane | 不复制请求 payload | coordinator 统计、wave、`FIRST_REQ`/`START_DP_WAVE` | 不代理 EngineCoreRequest |
 | TP | 每层权重与张量 | rank 内 collective | HTTP/stream schema |
 | PP | 连续层/stage | stage activation 传递 | frontend RequestOutput |
 | Executor | worker 调用 | collective RPC/future | scheduler token budget 决策 |
@@ -34,17 +37,17 @@ API server 仍把 `EngineCoreRequest` 送往某个 DP rank 对应的 Engine Core
 
 ## 执行时序
 
-1. frontend 把 `R` 路由到一个 DP replica 的 Engine Core；该 Core 独立维护 `R` 的 scheduler/KV 状态。
-2. Core 产生一次 `SchedulerOutput`，Executor 向该 replica 的 TP×PP workers 发起执行。
-3. PP 首 stage 准备 input embedding；每个 stage 内的 TP ranks 执行分片层与必要 collective，activation 依次传到下一 stage。
-4. 末 stage 得到 final hidden states；lm-head/logits 与 sampling 按 output-rank 路径返回 `ModelRunnerOutput`，再回到该 Engine Core。
-5. model forward 内，`torch.compile` 捕获 ids/positions、权重/缓冲区到 final hidden states 的可编译计算；attention custom op 是显式边界。
-6. runtime 根据实际 batch descriptor 选择 graph replay 或 eager/compiled fallback；lm-head 投影与 sampler 位于锁定文档描述的 graph 外边界。
-7. 量化只改变加载的表示与命中的 kernels；Core 对 `y1,y2,y3` 的 append/stop/stream 顺序不变。
+1. coordinator 将各 Core waiting/running counts 发布给 frontend；frontend 评分并选出 `chosen_engine`。
+2. frontend 直接向该 Engine Core 发 `ADD(R)`，并绑定 request→engine 以便 abort；需启 wave 时另向 coordinator 发 `FIRST_REQ`。
+3. Core 产生 `SchedulerOutput`，Executor 向该 replica 的 TP×PP worker ranks 发起执行。
+4. PP 首 stage 准备 input embedding；每个 stage 内 TP ranks 执行分片与 collective，activation 传到下一 stage，末 stage/output rank 返回 `ModelRunnerOutput`。
+5. Core 直接向 frontend 回 output；coordinator 只继续收统计/维护 wave。
+6. model forward 内，`torch.compile` 捕获可编译区域，attention custom op 是显式边界；runtime 按 batch descriptor 选 graph replay 或 fallback。
+7. 量化只改加载表示与 kernels；Core 对 `y1,y2,y3` 的 append/stop/stream 顺序不变。
 
 ## 状态变化
 
-DP 把全局请求集合分散到多个 Core，但一个 request 的权威状态只属于选中的 replica；不能把另一 DP rank 的 free KV blocks 当成本 rank 容量。TP/PP ranks 保存同一 request 的 rank-local model/cache state，必须按 collective/stage 顺序共同推进。
+DP 把全局请求集合分散到多个 Core，但一个 request 的权威状态只属于 frontend 选中的 replica；coordinator 只持聚合 counts/wave 控制状态。不能把另一 DP rank 的 free KV blocks 当成本 rank 容量。TP/PP ranks 保存同一 request 的 rank-local model/cache state，必须按 collective/stage 顺序共同推进。
 
 compile/graph 状态另有生命周期：首次遇到 shape/batch descriptor 可能编译或选择已捕获图，之后 replay；不兼容的 shape、动态行为或 backend 能力会降级到其他 mode。它不会把 Core `Request` 从 WAITING 改为 RUNNING，也不会替代 block allocation。
 
@@ -59,9 +62,18 @@ compile/graph 状态另有生命周期：首次遇到 shape/batch descriptor 可
 ```mermaid
 flowchart LR
     %% pinned: vLLM v0.18.0, commit bcf2be9
-    API[API server(s)] --> DPC[optional DP coordinator]
-    DPC --> C0[Engine Core DP rank 0]
-    DPC --> C1[Engine Core DP rank 1]
+    API[DP frontend client<br/>chooses from published counts]
+    DPC[DP coordinator<br/>stats + wave control only]
+    API -->|ZMQ ADD request<br/>solid data plane| C0[Engine Core DP rank 0]
+    API -->|ZMQ ADD request<br/>solid data plane| C1[Engine Core DP rank 1]
+    C0 -->|ZMQ output<br/>solid data plane| API
+    C1 -->|ZMQ output<br/>solid data plane| API
+    C0 -.queue counts.-> DPC
+    C1 -.queue counts.-> DPC
+    DPC -.published counts and wave.-> API
+    API -.FIRST_REQ.-> DPC
+    DPC -.START_DP_WAVE.-> C0
+    DPC -.START_DP_WAVE.-> C1
     C0 --> E0[Executor]
     E0 --> S00[PP stage 0<br/>TP rank 0]
     E0 --> S01[PP stage 0<br/>TP rank 1]
@@ -72,6 +84,8 @@ flowchart LR
     S10 --> OUT[output rank<br/>logits + sample]
     OUT --> C0
     click C0 "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/arch_overview.md" "v0.18.0 architecture overview"
+    click API "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core_client.py" "v0.18.0 DP frontend direct send"
+    click DPC "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/coordinator.py" "v0.18.0 DP coordinator control plane"
     click E0 "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py" "v0.18.0 multiprocessing executor"
 ```
 
@@ -97,22 +111,25 @@ sequenceDiagram
     S-->>C: ModelRunnerOutput
 ```
 
-第一图直接依据锁定 [Architecture Overview](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/arch_overview.md) 与 [`multiproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py)；第二图依据同提交的 [`torch.compile` design](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/torch_compile.md) 与 [CUDA Graphs design](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/cuda_graphs.md)。入口统一登记在[来源表](../../reference/source-registry.md)。
+第一图的实线数据面依据锁定 [`core_client.py::DPLBAsyncMPClient`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core_client.py)，点线控制面依据 [`coordinator.py::DPCoordinator`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/coordinator.py)；TP/PP 分支依据 `multiproc_executor.py`。第二图依据同提交的 [`torch.compile` design](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/torch_compile.md) 与 [CUDA Graphs design](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/cuda_graphs.md)。
 
 ## 源码入口
 
-- `docs/design/arch_overview.md`：进程数、DP coordinator、Engine Core/worker 边界
+- `vllm/v1/engine/core_client.py::DPAsyncMPClient.add_request_async, DPLBAsyncMPClient.get_core_engine_for_request`
+- `vllm/v1/engine/coordinator.py::DPCoordinator`：queue stats、published counts、wave 控制
+- `docs/design/arch_overview.md`：进程数与 Engine Core/worker 边界
 - `vllm/v1/executor/multiproc_executor.py`：collective RPC/worker 调用
 - `vllm/v1/worker/gpu_model_runner.py`：默认 CUDA runner 与 compile/graph 落点
 - 官方 Parallelism、`torch.compile`、CUDA Graph 与 Quantization 文档入口见[来源登记表](../../reference/source-registry.md)。
 
 ## 实验
 
-状态：`Hardware Required`。先用[调度模拟器](../../labs/scheduling_simulator/simulator.py)分别运行两组请求，手工把它们解释为两个 DP replica，验证“各自 KV capacity、各自 queue”而不是共享池；再用[Task 6 分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 各写出一个应采集的通信指标。模拟器不实现 collective、compile、graph 或 quantization，不能产出这些机制的性能结论。
+状态：`Hardware Required`。Task 8 将提供 [backend probe](../../labs/backend_probe/probe.py)，用来记录真实 DP/TP/PP、compile/graph 与 quantization 能力；该脚本是分阶段依赖，本 Task 不创建占位实现。在此之前只可用[Task 6 分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 列出应采集指标，不能产出真实 collective、compile、graph 或 quantization 性能结论。
 
 ## 常见误区
 
 - DP ranks 共享一个 KV block pool；每个 Engine Core 管自己的请求与容量。
+- DP coordinator 代理 frontend→Core 的 `EngineCoreRequest`；frontend 从 published counts 选定 Core 后直发，coordinator 只负责 stats/wave/FIRST_REQ 控制面。
 - TP 只是启动更多独立副本；TP 切分层内计算并引入 collective。
 - `torch.compile` 包含 scheduler、HTTP 与 sampler；锁定边界主要是模型计算图。
 - 开启 CUDA Graph 后每个 batch 都 full replay；runtime 仍受 descriptor、模式和后端兼容性限制。
