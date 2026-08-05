@@ -58,8 +58,9 @@ merged visual tokens = 1 × (32 / 2) × (48 / 2) = 384
 | 单语言层 Q | `[1, 28, 480, 128]` | 28 query heads，`head_dim=3584/28=128` |
 | 单语言层 K/V | 各 `[1, 4, 480, 128]` | 4 KV heads；GQA 在注意力计算时共享 K/V |
 | 每个 decoder layer 输入/输出 | `[1, 480, 3584]` | residual stream 保持宽度与序列长 |
-| 完整 logits | `[1, 480, 152064]` | checkpoint vocabulary size 152064 |
-| next-token 决策切片 | `[1, 152064]` | 仅取序列最后位置再做 greedy `argmax` |
+| 逻辑完整 logits | `[1, 480, 152064]` | checkpoint vocabulary size 152064；只记理论 shape |
+| trace 实际物化 logits | `[1, 1, 152064]` | CLI 传 `logits_to_keep=1`，不分配完整 prefill logits |
+| next-token 决策切片 | `[1, 152064]` | 从唯一物化的位置取出，再做 greedy `argmax` |
 
 BF16 下，若为全部 28 层保存连续 KV，纯载荷为：
 

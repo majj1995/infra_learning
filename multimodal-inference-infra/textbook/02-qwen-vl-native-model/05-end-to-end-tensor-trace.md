@@ -10,7 +10,7 @@
 
 ## 为什么存在
 
-只打印最终文本无法定位视觉 Token 数错、fusion 错位、某层 dtype 变化或 logits 异常。另一方面，无边界地保存完整 activation 会制造巨型文件并泄露输入。这个 lab 只保存 shape、dtype、device、可选统计和最多 8 个样本值；它提供证据链，不是 profiler，也不替代正确性评测。
+只打印最终文本无法定位视觉 Token 数错、fusion 错位、某层 dtype 变化或 logits 异常。另一方面，无边界地保存完整 activation 会制造巨型文件并泄露输入。这个 lab 在源设备上先截取最多 8 个样本值，统计也在源设备归约后只搬 scalar；NaN/Inf 用 `null` 加 `non_finite_count` 表示。它提供证据链，不是 profiler，也不替代正确性评测。
 
 ## 调用入口
 
@@ -32,17 +32,17 @@ python -m labs.model_trace.trace_qwen_vl \
 
 - **为什么存在：** 将任意 tensor-like 对象压缩成可审计、稳定、JSON-safe 的小记录。
 - **输入与形状：** 任意带 `shape/dtype/device` 的对象；只复制前 `max_values` 个展平值。
-- **运算与公式：** `detach→cpu→flatten→slice`；分别尝试 min/max/mean，后端不支持时该字段为 `null`。
-- **参数与计算量：** 无参数；sample 内存 `O(max_values)`，但 reduction 仍扫描 `O(numel)`，因此它不是零开销 profiler。
-- **输出与去向：** `TensorSnapshot(name,shape,dtype,device,minimum,maximum,mean,sample)`，再进入 trace JSON。
+- **运算与公式：** `detach→flatten→slice(on device)→cpu(sample only)`；min/max/mean 与 `isfinite` 在源设备归约，各自只把 scalar 搬 CPU。非有限 sample/stat 转为 `null`，`non_finite_count` 保存全张量的非有限元素数；不支持的后端操作也稳定降级为 `null`。
+- **参数与计算量：** 无参数；sample 设备到主机传输和内存均为 `O(max_values)`。reduction 仍扫描 `O(numel)` 并可能同步设备，因此它不是零开销 profiler，但不会为了统计复制整张 activation。
+- **输出与去向：** `TensorSnapshot(name,shape,dtype,device,minimum,maximum,mean,sample,non_finite_count)`，再进入 trace JSON。
 - **源码定位：** [snapshot.py](../../labs/model_trace/snapshot.py) 的 `make_snapshot`。
-- **可观测中间值：** snapshot 自身就是边界；稳定 JSON 使用排序 key、禁止 NaN。
+- **可观测中间值：** snapshot 自身就是边界；稳定 JSON 使用排序 key 与 `allow_nan=False`，数值发散仍能落盘而不会二次序列化失败。
 
 ### 组件 B：显式 module hooks
 
 - **为什么存在：** merger 输出和 decoder 层边界不都出现在最终 ModelOutput 中，需要非侵入式观测。
 - **输入与形状：** 精确名称 `model.visual.merger`、始终用于融合边界的 `model.language_model.layers.0`，以及 `--layers` 选中的每一层；不是按类名模糊搜索。
-- **运算与公式：** merger hook 取 output；layer 0 hook 固定取融合后的首层 input；所选 decoder hooks 分别取 input/output。即使用户只选择 layer 2，也不会把 layer 2 的中途 hidden state 写成 fused sequence。
+- **运算与公式：** merger hook 取 output；每个被观察的 decoder layer 只注册一个 hook。layer 0 的 input snapshot 同时复用于 `fused_input_sequence` 与所选层记录，避免默认选择 layer 0 时重复扫描/采样；即使用户只选择 layer 2，也不会把 layer 2 的中途 hidden state 写成 fused sequence。
 - **参数与计算量：** 无参数；snapshot reduction 带来额外同步/拷贝，追踪结果不可当性能基准。
 - **输出与去向：** `merged_vision_features`、`fused_input_sequence`、`decoder_layers` 三段 JSON。
 - **源码定位：** `trace_qwen_vl.py::_register_trace_hooks`。
@@ -51,36 +51,39 @@ python -m labs.model_trace.trace_qwen_vl \
 ### 组件 C：trace document 与 validation
 
 - **为什么存在：** 在加载权重前建立完整 schema，并让“未运行”与“通过检查”机器可辨。
-- **输入与形状：** model ID/revision、processor outputs、hook observations、final logits、argmax ID。
-- **运算与公式：** 检查 `placeholder_count=Σprod(grid)/m²=merger_output.shape[0]`；只有实际 forward 完成且所有 shape check 通过才写 `Verified`。
+- **输入与形状：** model ID/requested+resolved revision、framework version、processor outputs、hook observations、logical/materialized logits 与 argmax ID。
+- **运算与公式：** `execution.status` 独立记录 `Not Started/Running/Succeeded/Failed`；`validation.checks` 同时核验 pinned model ID、requested/resolved commit、Transformers `5.9.0`、model type/class、所有必需 observations，以及 fused/layer/logits/next-token shape。还检查 `placeholder_count=Σprod(grid)/m²=merger_output.shape[0]`；只有 execution 成功且全部 check 为 true 才写 `Verified`。
 - **参数与计算量：** 无模型参数；JSON 大小由固定字段与有界 sample 决定。
-- **输出与去向：** `trace.json`，供人工 diff 或后续诊断脚本读取。
-- **源码定位：** `new_trace_document`、`_record_shape_checks`、`write_trace`。
-- **可观测中间值：** `software` 记录 Python/Torch/Transformers，`model` 记录 requested revision 与 resolved commit；本地未执行不能填写虚构版本。
+- **输出与去向：** `trace.json`，供人工 diff 或后续诊断脚本读取。其他 Qwen2.5-VL revision 可以执行，但即使 forward 成功，也因 baseline check 不匹配而只能是 `Syntax/Logic Checked`，不能冒充本教材 pinned execution。
+- **源码定位：** `new_trace_document`、`_record_shape_checks`、`finalize_trace_validation`、`_record_failure` 与 `write_trace`。
+- **可观测中间值：** `software` 记录实际成功导入的 Python/Torch/Transformers，`model` 记录已脱敏 ID、requested revision 与 resolved commit，`execution.error` 只记录受控 stage、异常类型与通用消息；不写完整 prompt、异常原文或本地图片/checkpoint 路径。
 
 ## 执行时序
 
-1. argparse 在纯标准库环境工作；只有 `run_trace` 才延迟 import Torch/Transformers。
-2. processor 生成输入，立即在 CPU 侧记录 processor outputs 与 grid 原值。
-3. model type 校验后，按 decoder 层数解析 `0,-1`，注册显式 hooks。
-4. 在 `torch.inference_mode()` 中只做一次 native forward；无 sampling loop。
-5. 无论成功或抛异常，都在 `finally` 调用每个 handle 的 `remove()`。
-6. 对末位置 logits 做 snapshot，显式执行 greedy argmax，再进行 shape checks 和 JSON 写盘。
+1. argparse 在纯标准库环境工作；外层先建立完整 schema，并原子写一份 `Not Started / Hardware Required` 初始 trace。
+2. `run_trace` 按受控 stage 延迟 import Torch/Transformers，再校验输入、加载 processor/model；每成功导入一个 framework 就立即记录版本。
+3. processor 生成输入，记录有界 processor snapshots 与小型 grid 原值。
+4. model type 校验后，按 decoder 层数解析 `0,-1`，注册显式 hooks。
+5. 在 `torch.inference_mode()` 中只做一次 native forward，并传 `logits_to_keep=1`；无 sampling loop，也不物化 `[B,S,V]` 完整 logits。
+6. 无论 forward 成功或抛异常，都在 `finally` 调用每个 handle 的 `remove()`。
+7. 对唯一 materialized 的末位置 logits 做 snapshot 与 greedy argmax，再运行 baseline/完整性 checks，原子替换目标 JSON。
+8. 任一阶段异常都由外层改写为脱敏失败记录并返回非零；最终写失败会记录 `write_trace` 并重试，持续性文件系统故障时仍保留最初的有效 schema。
 
 ## 状态变化
 
 | 时点 | trace 状态 | 不变量/变化 |
 | --- | --- | --- |
-| schema 创建 | `Hardware Required` | 所有必需字段已存在，观测为空 |
-| processor 完成 | 仍未验证模型 | 新增 input/grid snapshots |
+| schema 创建并初次落盘 | execution=`Not Started`；validation=`Hardware Required` | 所有必需字段已存在，观测为空 |
+| runtime/processor | execution=`Running` + 当前 stage | 每个已导入版本和 input/grid snapshots 逐步加入 |
 | hooks 活跃 | 仅 forward 作用域 | module tree 不改变；handle 是临时状态 |
 | forward 完成 | 候选 observations | merger、fused、layer、logits 已填 |
 | `finally` | hooks 全移除 | 后续模型调用不会重复写 trace |
-| checks 通过 | `Verified` | 仅代表这次 forward 与两个 shape 等式通过，不代表答案质量 |
+| checks 全通过 | execution=`Succeeded`；validation=`Verified` | 精确 pinned baseline 与全部 trace 不变量通过；仍不代表答案质量 |
+| 任一阶段失败 | execution=`Failed`；validation=`Hardware Required` | 记录脱敏 stage/type/message，原子落盘并返回非零 |
 
 ## 输出与观测
 
-trace 顶层固定包含：`processor_outputs`、`vision_grid_metadata`、`merged_vision_features`、`fused_input_sequence`、`decoder_layers`、`final_logits`、`selected_next_token`、`software`、`validation` 与 model metadata。
+trace 顶层固定包含：`processor_outputs`、`vision_grid_metadata`、`merged_vision_features`、`fused_input_sequence`、`decoder_layers`、`final_logits`、`selected_next_token`、`software`、`execution`、`validation` 与 model metadata。
 
 教学 shape 账本如下；真实值以 JSON 为准：
 
@@ -91,8 +94,9 @@ trace 顶层固定包含：`processor_outputs`、`vision_grid_metadata`、`merge
 | merger | `[384,3584]` | `1536/2²` |
 | fused sequence | `[1,480,3584]` | `96+384` 个位置 |
 | each decoder layer | `[1,480,3584]` | residual 保持 shape |
-| full logits | `[1,480,152064]` | 每位置一个词表分数向量 |
-| final-position logits | `[1,152064]` | 供 next-token policy |
+| logical full logits | `[1,480,152064]` | 只记录理论 shape，不物化 |
+| materialized logits | `[1,1,152064]` | `logits_to_keep=1` 的实际模型输出 |
+| final-position logits snapshot | `[1,152064]` | 供 next-token policy；sample 有界 |
 | selected ID | `[1]` | trace 的 greedy argmax |
 
 ## 图解
@@ -105,35 +109,41 @@ flowchart LR
     TXT[文本/控制流<br/>96 positions] --> FUSE[masked_scatter 后统一流<br/>480×3584]
     VE -->|替换 384 占位| FUSE
     FUSE -->|28 decoder layers| HS[隐藏流<br/>480×3584]
-    HS -->|lm_head| LOG[logits 流<br/>480×152064]
-    LOG -->|取最后位置| LAST[1×152064]
+    HS -->|logits_to_keep=1<br/>切最后 hidden position| KEEP[隐藏切片<br/>1×3584]
+    KEEP -->|lm_head| LOG[实际 logits 流<br/>1×152064]
+    HS -.->|仅记录 logical shape<br/>不物化| FULL[逻辑 full logits<br/>480×152064]
+    LOG --> LAST[末位置 snapshot<br/>1×152064]
     LAST -->|argmax| ID[next token ID<br/>1]
     linkStyle 0,1,2 stroke-width:5px
     linkStyle 3 stroke-width:2px
     linkStyle 4 stroke-width:5px
     linkStyle 5,6 stroke-width:7px
-    linkStyle 7,8 stroke-width:2px
+    linkStyle 7,8,9,10 stroke-width:2px
 ```
 
 **图 2-9　Sankey-style 张量流。** 线宽只帮助辨认“位置流量”收缩/汇合，不代表字节的精确比例；每条边上的 shape 才是可计算证据。
 
 ```mermaid
 sequenceDiagram
-    participant C as trace_qwen_vl.run_trace
+    participant C as trace_qwen_vl.main
+    participant R as run_trace
     participant P as Qwen2_5_VLProcessor.apply_chat_template
     participant H as explicit forward hooks
     participant M as Qwen2_5_VLForConditionalGeneration.forward
     participant J as write_trace
-    C->>P: image path + prompt
-    P-->>C: processor tensors + image_grid_thw
-    C->>H: register exact merger/layer names
-    C->>M: native forward(use_cache=True)
+    C->>J: atomic initial schema
+    C->>R: args + mutable trace
+    R->>P: image path + prompt
+    P-->>R: processor tensors + image_grid_thw
+    R->>H: register exact merger/layer names
+    R->>M: native forward(use_cache=True, logits_to_keep=1)
     M->>H: merger output / layer inputs and outputs
-    H-->>C: bounded TensorSnapshot records
-    M-->>C: logits + past_key_values
-    C->>C: last logits -> greedy argmax; run shape checks
-    C->>H: finally remove every handle
-    C->>J: sorted, indented JSON
+    H-->>R: bounded TensorSnapshot records
+    M-->>R: one-position logits + past_key_values
+    R->>H: finally remove every handle
+    R->>R: last logits -> greedy argmax; run baseline + completeness checks
+    R-->>C: succeeded trace or controlled-stage exception
+    C->>J: atomic final or redacted error trace
 ```
 
 **图 2-10　跨函数执行时序。** hook 生命周期包住且只包住 model forward；清理不依赖 forward 成功。
@@ -151,18 +161,19 @@ sequenceDiagram
 
 ```bash
 cd multimodal-inference-infra
-.venv/bin/python -m pytest tests/test_snapshot.py tests/test_shape_math.py -v
+.venv/bin/python -m pytest tests/test_snapshot.py tests/test_trace_cli.py tests/test_shape_math.py -v
 .venv/bin/python -m labs.model_trace.trace_qwen_vl --help
 ```
 
-真实运行 `Hardware Required`：需要 PyTorch、Transformers `v5.9.0`、约 16 GB 权重及足够设备/主存；本仓库不自动下载。若运行失败，保留完整错误与软件版本，不把 Teaching Shape Record 写成 observation。
+真实运行 `Hardware Required`：需要 PyTorch、Transformers `v5.9.0`、约 16 GB 权重及足够设备/主存；本仓库不自动下载。若运行失败，保留已知软件版本与**脱敏** stage/type/message 后返回非零，不保存异常原文、完整 prompt 或本地敏感路径，也不把 Teaching Shape Record 写成 observation。
 
 ## 常见误区
 
-- 把 hook trace 当无开销 profiler；CPU reduction 会同步设备。
+- 把 hook trace 当无开销 profiler；源设备 reduction 与 scalar 搬运仍可能同步设备。
+- 看到 `max_values=8` 就认为统计没有全张量成本；sample 搬运有界，但源设备 reduction 仍扫描全部元素。
 - hook 使用“第一个包含 layer 的名字”；revision 漂移时可能静默错误，本工具只认显式名称。
 - forward 抛错就跳过清理；`finally` 是不污染后续调用的必要条件。
-- `Verified` 被理解为答案正确；它只说明该次执行和声明的结构检查通过。
+- `Verified` 被理解为“任意 Qwen2.5-VL 都可用”或答案正确；它只说明这次 pinned revision/framework 和声明的完整结构检查通过。
 
 ## 参考资料
 

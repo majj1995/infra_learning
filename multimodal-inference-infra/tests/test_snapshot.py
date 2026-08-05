@@ -1,4 +1,5 @@
 import json
+import math
 
 import pytest
 
@@ -53,6 +54,20 @@ class TinyCpuTensor:
     def mean(self):
         return _Scalar(sum(self.values) / len(self.values))
 
+    def isfinite(self):
+        return _BooleanTensor([math.isfinite(value) for value in self.values])
+
+
+class _BooleanTensor:
+    def __init__(self, values):
+        self.values = list(values)
+
+    def logical_not(self):
+        return _BooleanTensor([not value for value in self.values])
+
+    def sum(self):
+        return _Scalar(sum(self.values))
+
 
 class StatisticsDisabledTensor(TinyCpuTensor):
     def min(self):
@@ -70,6 +85,73 @@ class FullMaterializationForbiddenTensor(TinyCpuTensor):
         if len(self.values) > 2:
             raise AssertionError("sample path materialized the entire tensor")
         return super().tolist()
+
+
+class _RecordingScalar(_Scalar):
+    def __init__(self, value, events, label):
+        super().__init__(value)
+        self.events = events
+        self.label = label
+
+    def detach(self):
+        self.events.append(f"{self.label}.detach")
+        return self
+
+    def cpu(self):
+        self.events.append(f"{self.label}.cpu")
+        return self
+
+    def item(self):
+        self.events.append(f"{self.label}.item")
+        return super().item()
+
+
+class DeviceOrderTensor(TinyCpuTensor):
+    def __init__(self, values, shape=(2, 2), *, events=None, label="tensor"):
+        super().__init__(values, shape)
+        self.events = [] if events is None else events
+        self.label = label
+        self.device = "accelerator:0"
+
+    def detach(self):
+        self.events.append(f"{self.label}.detach")
+        return self
+
+    def flatten(self):
+        self.events.append(f"{self.label}.flatten")
+        return self
+
+    def __getitem__(self, index):
+        self.events.append(f"{self.label}.slice")
+        values = self.values[index]
+        if not isinstance(values, list):
+            values = [values]
+        return DeviceOrderTensor(
+            values,
+            shape=(len(values),),
+            events=self.events,
+            label="sample",
+        )
+
+    def cpu(self):
+        self.events.append(f"{self.label}.cpu")
+        return self
+
+    def tolist(self):
+        self.events.append(f"{self.label}.tolist")
+        return super().tolist()
+
+    def min(self):
+        self.events.append("tensor.min")
+        return _RecordingScalar(min(self.values), self.events, "min_scalar")
+
+    def max(self):
+        self.events.append("tensor.max")
+        return _RecordingScalar(max(self.values), self.events, "max_scalar")
+
+    def mean(self):
+        self.events.append("tensor.mean")
+        return _RecordingScalar(sum(self.values) / len(self.values), self.events, "mean_scalar")
 
 
 class _HookHandle:
@@ -121,7 +203,8 @@ def test_snapshot_json_is_stable_and_standard():
 
     assert rendered == (
         '{"device":"cpu","dtype":"float32","maximum":4.0,"mean":2.5,'
-        '"minimum":1.0,"name":"activations","sample":[1.0,2.0],"shape":[2,2]}'
+        '"minimum":1.0,"name":"activations","non_finite_count":0,'
+        '"sample":[1.0,2.0],"shape":[2,2]}'
     )
     assert json.loads(rendered)["shape"] == [2, 2]
 
@@ -140,6 +223,33 @@ def test_snapshot_slices_before_converting_values_to_a_python_list():
     snapshot = snapshot_module.make_snapshot("activations", tensor, max_values=2)
 
     assert snapshot.sample == [1.0, 2.0]
+
+
+def test_snapshot_slices_on_device_and_only_copies_reduction_scalars():
+    tensor = DeviceOrderTensor([1.0, 2.0, 3.0, 4.0])
+
+    snapshot_module.make_snapshot("activations", tensor, max_values=2)
+
+    assert "tensor.cpu" not in tensor.events
+    assert tensor.events.index("tensor.slice") < tensor.events.index("sample.cpu")
+    for label in ("min_scalar", "max_scalar", "mean_scalar"):
+        assert tensor.events.index(f"{label}.cpu") < tensor.events.index(f"{label}.item")
+
+
+def test_snapshot_encodes_nan_and_infinity_as_standard_json():
+    tensor = TinyCpuTensor([math.nan, math.inf, -math.inf, 2.0])
+
+    snapshot = snapshot_module.make_snapshot("unstable", tensor, max_values=4)
+    rendered = snapshot.to_json()
+
+    assert snapshot.sample == [None, None, None, 2.0]
+    assert snapshot.minimum is None
+    assert snapshot.maximum is None
+    assert snapshot.mean is None
+    assert snapshot.non_finite_count == 3
+    assert json.loads(rendered)["sample"] == [None, None, None, 2.0]
+    assert "NaN" not in rendered
+    assert "Infinity" not in rendered
 
 
 def test_snapshot_disables_unavailable_statistics_safely():
@@ -168,6 +278,7 @@ def test_new_trace_document_contains_every_required_observation_stage():
         "schema_version",
         "model",
         "software",
+        "execution",
         "validation",
         "processor_outputs",
         "vision_grid_metadata",
@@ -178,6 +289,7 @@ def test_new_trace_document_contains_every_required_observation_stage():
         "selected_next_token",
     }
     assert trace["model"]["revision"] == "cc594898137f460bfe9f0759e9844b3ce807cfb5"
+    assert trace["execution"]["status"] == "Not Started"
     assert trace["validation"]["status"] == "Hardware Required"
 
 

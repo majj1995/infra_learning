@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import math
 from typing import Any
 
 
@@ -25,7 +26,8 @@ class TensorSnapshot:
     minimum: float | None
     maximum: float | None
     mean: float | None
-    sample: list[float]
+    sample: list[float | None]
+    non_finite_count: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a fresh mapping suitable for inclusion in a trace document."""
@@ -56,10 +58,11 @@ def make_snapshot(name: str, tensor: object, max_values: int = 8) -> TensorSnaps
         raise TypeError("tensor must expose a shape")
 
     observed = _call_if_present(tensor, "detach")
-    observed = _call_if_present(observed, "cpu")
     flattened = _call_if_present(observed, "flatten")
-    sample_values = _tolist(_slice_prefix(flattened, max_values))
-    sample = [float(value) for value in sample_values]
+    sample_slice = _slice_prefix(flattened, max_values)
+    sample_slice = _call_if_present(sample_slice, "detach")
+    sample_slice = _call_if_present(sample_slice, "cpu")
+    sample = [_finite_float_or_none(value) for value in _tolist(sample_slice)]
 
     return TensorSnapshot(
         name=name,
@@ -70,6 +73,7 @@ def make_snapshot(name: str, tensor: object, max_values: int = 8) -> TensorSnaps
         maximum=_safe_statistic(observed, "max"),
         mean=_safe_statistic(observed, "mean"),
         sample=sample,
+        non_finite_count=_safe_non_finite_count(observed),
     )
 
 
@@ -86,12 +90,12 @@ def _tolist(value: object) -> list[Any]:
     return result if isinstance(result, list) else [result]
 
 
-def _slice_prefix(value: object, length: int) -> object:
-    """Slice before ``tolist`` so a small sample never materializes all values."""
+def _slice_prefix(value: object, length: int) -> object | None:
+    """Slice on the source device; unsupported slicing yields no sample."""
     try:
         return value[:length]  # type: ignore[index]
-    except (IndexError, TypeError):
-        return value
+    except (AttributeError, IndexError, RuntimeError, TypeError):
+        return None
 
 
 def _safe_statistic(tensor: object, method_name: str) -> float | None:
@@ -101,10 +105,36 @@ def _safe_statistic(tensor: object, method_name: str) -> float | None:
             return None
         method = getattr(tensor, method_name)
         value = method()
-        item = getattr(value, "item", None)
-        return float(item() if callable(item) else value)
+        return _scalar_float_or_none(value)
     except (AttributeError, RuntimeError, TypeError, ValueError):
         return None
+
+
+def _safe_non_finite_count(tensor: object) -> int | None:
+    """Count non-finite values on-device and transfer only the count scalar."""
+    try:
+        finite = tensor.isfinite()
+        non_finite = finite.logical_not()
+        count = _scalar_float_or_none(non_finite.sum())
+        return None if count is None else int(count)
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return None
+
+
+def _scalar_float_or_none(value: object) -> float | None:
+    value = _call_if_present(value, "detach")
+    value = _call_if_present(value, "cpu")
+    item = getattr(value, "item", None)
+    scalar = item() if callable(item) else value
+    return _finite_float_or_none(scalar)
+
+
+def _finite_float_or_none(value: object) -> float | None:
+    try:
+        converted = float(value)
+    except (TypeError, ValueError):
+        return None
+    return converted if math.isfinite(converted) else None
 
 
 __all__ = ["TensorSnapshot", "make_snapshot"]
