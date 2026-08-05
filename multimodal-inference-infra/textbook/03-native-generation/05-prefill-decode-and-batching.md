@@ -24,7 +24,7 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 
 ## 执行时序
 
-1. Prefill：`model_input=[B,S]`、mask `[B,S]`、cache `None`、positions `0..S-1`；返回 cache 长 `S` 和首 token logits。
+1. Prefill：`model_input=[B,S]`、mask `[B,S]`、cache `None`、positions `0..S-1`；model 返回 `[B,S,V]` logits 与长度 `S` 的 cache，loop 再切最后位置 `[B,V]`。
 2. 选择 `y1`，append token/mask，记录 `position=S,cache_length=S`；EOS 才在 append 后检查。
 3. Decode 1：`model_input=y1:[B,1]`、完整 mask `[B,S+1]`、旧 cache 长 `S`、position `[S]`；forward 后 cache 长 `S+1`，选择 `y2`。
 4. 重复直到所有 batch row 同轮 EOS 或预算耗尽。当前最小 lab 不单独冻结先结束的 row；异步 EOS 的生产 batch 需要 per-row finished mask，本例测试让各 row 同步结束。
@@ -37,7 +37,7 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 | Decode 1 | `1` | `480` | `481` | `y2`（尚未缓存） |
 | Decode 2 | `1` | `481` | `482` | `y3`（尚未缓存） |
 
-静态 batch 先 pad 到本批最大输入长度。若两条序列有效长度为 `480` 和 `320`，tensor shape 是 `[2,480]`，短序列提供 `160` 个 mask=0 的 padding 位置；这不是输入 token 业务计数，却仍可能占张量存储/算子工作。若输出预算分别为 `5`、`2`，锁步执行还需对完成状态作显式处理；不能把 pad/EOS 当普通有效 token。
+静态 batch 先**左 pad**到本批最大输入长度。若两条序列有效长度为 `480` 和 `320`，tensor shape 是 `[2,480]`，短序列的 mask 是 `160 zeros + 320 ones`，所以每行最后一列都是有效 prompt token，新 token 继续追加为相邻的 `1`。padding 不是输入 token 业务计数，却仍可能占张量存储/算子工作。本 API 明确拒绝 `ones + trailing zeros` 的右 padding，因为它会让 `logits[:,-1,:]` 选中 pad 位置，并在 append 后形成不连续 `1…0…1` mask。若输出预算分别为 `5`、`2`，锁步执行还需对完成状态作显式处理；不能把 pad/EOS 当普通有效 token。
 
 ## 输出与观测
 
@@ -75,7 +75,8 @@ sequenceDiagram
     participant M as native model forward
     participant P as greedy_token
     L->>M: Prefill input S, mask S, cache None, positions 0..S-1
-    M-->>L: logits B×1×V, cache length S
+    M-->>L: logits B×S×V, cache length S
+    L->>L: slice last logits B×V
     L->>P: last logits B×V
     P-->>L: y1; append token/mask; EOS check
     L->>M: Decode input y1, mask S+1, old cache, position S
@@ -89,10 +90,10 @@ sequenceDiagram
 ```mermaid
 flowchart LR
     A[request A<br/>480 valid] --> PAD[static batch tensor<br/>2×480]
-    B[request B<br/>320 valid + 160 pad] --> PAD
-    PAD --> MASK[attention mask<br/>A: 480 ones<br/>B: 320 ones + 160 zeros]
+    B[request B<br/>160 left pad + 320 valid] --> PAD
+    PAD --> MASK[attention mask<br/>A: 480 ones<br/>B: 160 zeros + 320 ones]
     MASK --> STEP[同步 Prefill/Decode steps]
-    STEP --> W[padding work + finished-row work<br/>必须单独识别]
+    STEP --> W[left-padding work + finished-row work<br/>必须单独识别]
     click PAD "../../labs/native_generation/generate.py#_validate_generation_inputs" "查看 batch shape 校验"
     click MASK "../../labs/native_generation/generate.py#_append_attention" "查看完整 mask 增长"
     click STEP "../../labs/native_generation/generate.py#generate_cached" "查看静态 batch loop"
@@ -108,7 +109,7 @@ flowchart LR
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py::test_cached_loop_prefills_full_prompt_then_sends_one_token tests/test_generation.py::test_naive_and_cached_paths_emit_identical_tokens_and_stop_at_eos -v`。真实 CPU Torch 路径仍待兼容环境补验。
+状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py::test_cached_loop_prefills_full_prompt_then_sends_one_token tests/test_generation.py::test_naive_and_cached_paths_emit_identical_tokens_and_stop_at_eos tests/test_generation.py::test_left_padded_batch_keeps_last_prompt_column_valid_and_appends_contiguously -v`。真实 CPU Torch 路径仍待兼容环境补验。
 
 ## 常见误区
 
@@ -116,6 +117,7 @@ flowchart LR
 - 首 token 来自“Decode”；它来自 Prefill 返回的末位置 logits。
 - 选出 token 就把 cache 长度加一；cache 只随下一次 forward 增长。
 - 静态 batch 中一个 row EOS 就停止全批；停止策略必须明确是“全部结束”还是 per-row finished。
+- 把图中的左 padding 任意换成右 padding；本 loop 固定取最后位置 logits 并会拒绝右 padding。
 
 ## 参考资料
 

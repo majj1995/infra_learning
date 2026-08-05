@@ -14,7 +14,7 @@
 
 ## 输入
 
-本书复用固定请求：文本/控制位置 `96`、视觉位置 `384`，所以语言侧 `input_ids/attention_mask=[1,480]`，预算来自 [canonical_request.py](../../labs/common/canonical_request.py) 的 `max_new_tokens=32`。lab 接收已经处理好的张量、可调用模型、预算和 `eos_token_id`；processor/tokenizer 不在两个 loop 内。
+本书复用固定请求：文本/控制位置 `96`、视觉位置 `384`，所以语言侧 `input_ids/attention_mask=[1,480]`，预算来自 [canonical_request.py](../../labs/common/canonical_request.py) 的 `max_new_tokens=32`。lab 接收已经处理好的张量、可调用模型、预算和 `eos_token_id`；processor/tokenizer 不在两个 loop 内。batch row 必须无 padding 或采用左 padding（`0…0,1…1` mask），确保 `logits[:,-1,:]` 对应有效 prompt token；右 padding 在第一次 forward 前被拒绝。
 
 ## 计算过程
 
@@ -64,6 +64,7 @@ flowchart LR
 - 说 forward 自动 append token 或检查 EOS；这些都发生在调用方。
 - 把 `GenerationStep.elapsed_ms` 当服务 ITL；其边界完全不同。
 - 把这个单进程静态 loop 称为推理引擎；它没有请求级编排能力。
+- 给 decoder-only batch 使用右 padding；本 lab 只接受无 padding或左 padding。
 
 ## 参考资料
 

@@ -16,7 +16,7 @@
 
 ## 计算过程
 
-执行顺序固定为：`z'=z/temperature` → top-k 把第 `k` 大阈值以下置 `-inf` → top-p 在当前候选的 softmax 概率上降序累积，保留使累计值首次达到/超过 `p` 的 crossing token → 对剩余 logits softmax → 每个 row 抽一个 ID。
+执行顺序固定为：`z'=z/temperature` → top-k 把第 `k` 大阈值以下置 `-inf` → top-p 在当前候选的 softmax 概率上降序累积，保留使累计值首次达到/超过 `p` 的 crossing token → 对剩余 logits softmax → 每个 row 抽一个 ID。等号属于“已经达到”：`logits=[0,0],p=0.5` 时最小集合只有第一个排序候选，过滤后重新归一化为 `[1,0]`；Torch 与纯参考路径遵守同一边界。
 
 数值稳定 softmax 使用 `exp(z_i-max(z)) / Σ_j exp(z_j-max(z))`。温度小于 `1` 放大差距，大于 `1` 压平分布；本 lab 拒绝 `temperature=0`，greedy 应显式调用 `greedy_token`。top-k 与 top-p 同时设置时按上述顺序组合，不把二者当等价开关。
 
@@ -53,7 +53,7 @@ flowchart LR
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。当前 venv 无 PyTorch，已运行依赖无关的参考数学和 list-backed argmax 替身；命令为 `.venv/bin/python -m pytest tests/test_sampling.py -v`。真实 Torch 路径是延迟导入且尚未在本机执行，不能标为 `Verified`。
+状态：`Syntax/Logic Checked`。当前 venv 无 PyTorch，已运行依赖无关的参考数学和 list-backed argmax 替身；命令为 `.venv/bin/python -m pytest tests/test_sampling.py -v -rs`。公开 `sample_token` 的真实 Torch 契约测试使用逐用例 `pytest.importorskip("torch")`：本机明确 skip，未来有 Torch 时自动覆盖固定 `torch.Generator`、`[B,V]`/更高 leading dims、top-k ties、top-p 等号和非法参数，不能把当前 skip 标为 `Verified`。
 
 ## 常见误区
 

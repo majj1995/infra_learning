@@ -30,7 +30,11 @@ def generate_naive(
     max_new_tokens: int,
     eos_token_id: int,
 ) -> tuple["torch.Tensor", list[GenerationStep]]:
-    """Generate greedily by forwarding the entire growing sequence each step."""
+    """Generate greedily by forwarding the entire growing sequence each step.
+
+    Rows must be unpadded or left-padded; right padding is rejected before
+    the first forward so the final logits column always belongs to a token.
+    """
     _validate_generation_inputs(input_ids, attention_mask, max_new_tokens)
     sequence = input_ids
     mask = attention_mask
@@ -76,7 +80,11 @@ def generate_cached(
     max_new_tokens: int,
     eos_token_id: int,
 ) -> tuple["torch.Tensor", list[GenerationStep]]:
-    """Generate greedily with one full Prefill then one-token Decode forwards."""
+    """Generate greedily with one full Prefill then one-token Decode forwards.
+
+    Rows must be unpadded or left-padded; right padding is rejected before
+    the first forward so the final logits column always belongs to a token.
+    """
     _validate_generation_inputs(input_ids, attention_mask, max_new_tokens)
     sequence = input_ids
     mask = attention_mask
@@ -137,6 +145,21 @@ def _validate_generation_inputs(
         raise ValueError("input_ids must have non-empty [batch, sequence] shape")
     if mask_shape != input_shape:
         raise ValueError("input_ids and attention_mask must have the same shape")
+    mask_values = attention_mask.tolist()  # type: ignore[attr-defined]
+    for row in mask_values:
+        seen_valid = False
+        for value in row:
+            bit = int(value)
+            if bit not in (0, 1):
+                raise ValueError("attention_mask must contain only zeros and ones")
+            if bit == 1:
+                seen_valid = True
+            elif seen_valid:
+                raise ValueError(
+                    "generation supports only unpadded or left-padded attention masks"
+                )
+        if not seen_valid:
+            raise ValueError("each attention_mask row must contain a valid token")
 
 
 def _new_positions(reference: object, start: int, stop: int) -> object:

@@ -99,6 +99,8 @@ class _DeterministicCausalModel:
         positions = kwargs["cache_position"].tolist()
         self.calls.append(
             {
+                "input_rows": input_ids.tolist(),
+                "mask_rows": attention_mask.tolist(),
                 "input_length": input_ids.shape[1],
                 "mask_length": attention_mask.shape[1],
                 "positions": positions,
@@ -119,6 +121,13 @@ def _prompt(batch_size=1):
     input_ids = _SequenceTensor([[11, 12, 13] for _ in range(batch_size)])
     attention_mask = _SequenceTensor([[1, 1, 1] for _ in range(batch_size)])
     return input_ids, attention_mask
+
+
+def _left_padded_prompt():
+    return (
+        _SequenceTensor([[11, 12, 13], [0, 21, 22]]),
+        _SequenceTensor([[1, 1, 1], [0, 1, 1]]),
+    )
 
 
 def test_generation_step_public_fields_match_the_learning_trace():
@@ -219,3 +228,33 @@ def test_generation_rejects_invalid_shapes_or_budget(function):
             1,
             eos_token_id=2,
         )
+
+
+@pytest.mark.parametrize("function", [generate_naive, generate_cached])
+def test_left_padded_batch_keeps_last_prompt_column_valid_and_appends_contiguously(
+    function,
+):
+    """Appending after right padding would create a discontinuous 1,0,1 mask."""
+    model = _DeterministicCausalModel([7, 2])
+    input_ids, attention_mask = _left_padded_prompt()
+
+    generated, _steps = function(model, input_ids, attention_mask, 4, eos_token_id=2)
+
+    assert generated.tolist() == [
+        [11, 12, 13, 7, 2],
+        [0, 21, 22, 7, 2],
+    ]
+    assert model.calls[0]["input_rows"] == [[11, 12, 13], [0, 21, 22]]
+    assert model.calls[0]["mask_rows"] == [[1, 1, 1], [0, 1, 1]]
+    assert model.calls[1]["mask_rows"] == [[1, 1, 1, 1], [0, 1, 1, 1]]
+    assert all(row[-1] == 1 for row in model.calls[0]["mask_rows"])
+
+
+@pytest.mark.parametrize("function", [generate_naive, generate_cached])
+def test_generation_rejects_right_padding_that_would_select_padding_logits(function):
+    model = _DeterministicCausalModel([7])
+    input_ids = _SequenceTensor([[11, 12, 0], [21, 22, 23]])
+    right_padded_mask = _SequenceTensor([[1, 1, 0], [1, 1, 1]])
+
+    with pytest.raises(ValueError, match="only unpadded or left-padded"):
+        function(model, input_ids, right_padded_mask, 1, eos_token_id=2)

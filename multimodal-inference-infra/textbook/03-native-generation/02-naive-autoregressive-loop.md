@@ -17,14 +17,14 @@ naïve loop 很慢，却是最透明的正确性基线：第 `i` 步把长度 `N
 ## 关键对象
 
 - `sequence`：已包含 prompt 和所有已接受输出 token，shape 每步从 `[B,S+i]` 变为 `[B,S+i+1]`。
-- `mask`：始终与 `sequence` 同 shape，每个新 token 追加一个 `1`。
+- `mask`：始终与 `sequence` 同 shape；输入只允许全 `1` 或左侧 `0` 后接连续 `1`，每个新 token 再追加一个 `1`。
 - `cache_position`：因为每步从头重算，值为 `0..current_length-1`。
 - `next_logits`：只取 model output 的最后位置，shape `[B,V]`。
 - `GenerationStep`：记录选择出的第一行 token、追加位置、logits shape、`cache_length=0` 与局部耗时。
 
 ## 执行时序
 
-1. 校验 `[B,S]` 且 token/mask shape 相同；预算 `0` 直接返回。
+1. 校验 `[B,S]` 且 token/mask shape 相同；拒绝右 padding/非连续 mask；预算 `0` 直接返回。
 2. 在每轮开始令 `position=current_sequence_length`，重建从 `0` 起的完整位置。
 3. `use_cache=False` 调 model，输入长度为 `S+i`。
 4. 取 `outputs.logits[:,-1,:]`，逐 batch row 做 argmax。
@@ -97,6 +97,7 @@ flowchart LR
 
 - 先检查 EOS 再 append，导致输出丢失 EOS。
 - token 增长但 mask 不增长，下一步 shape 或语义错误。
+- 使用右 padding后仍取最后一列 logits；最后一列是 pad，不是最后一个有效 prompt token。
 - 认为 `use_cache=False` 就不重复 attention；实际上整段 decoder 仍重跑。
 - 把完整 logits `[B,S,V]` 都拿来选 token；决策只需要末位置 `[B,V]`。
 

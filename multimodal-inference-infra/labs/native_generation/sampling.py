@@ -47,7 +47,10 @@ def sample_token(
     if top_p is not None and top_p < 1.0:
         sorted_logits, sorted_indices = torch_module.sort(filtered, descending=True, dim=-1)
         cumulative = torch_module.softmax(sorted_logits, dim=-1).cumsum(dim=-1)
-        sorted_remove = cumulative > top_p
+        # ``>=`` makes the kept prefix the smallest one whose probability mass
+        # reaches the contract threshold.  The right shift always keeps the
+        # crossing token itself and removes every later token.
+        sorted_remove = cumulative >= top_p
         sorted_remove[..., 1:] = sorted_remove[..., :-1].clone()
         sorted_remove[..., 0] = False
         remove = torch_module.zeros_like(sorted_remove, dtype=torch_module.bool).scatter(
