@@ -18,7 +18,7 @@ from typing import Iterable, Sequence
 
 @dataclass(frozen=True)
 class RequestSpec:
-    """Business request sizes; output_tokens counts emitted output tokens."""
+    """Business sizes; positive output requires a non-empty model input."""
 
     request_id: str
     arrival_step: int
@@ -178,6 +178,8 @@ def _validated_states(
             raise ValueError("arrival and token counts must be non-negative integers")
         if any(value < 0 for value in counts):
             raise ValueError("arrival and token counts must be non-negative integers")
+        if request.output_tokens > 0 and request.prompt_tokens == 0:
+            raise ValueError("positive output_tokens requires prompt_tokens > 0")
         states.append(_RequestState.from_spec(request, index))
 
     return sorted(states, key=lambda state: (state.spec.arrival_step, state.input_order))

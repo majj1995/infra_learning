@@ -192,3 +192,9 @@ def test_invalid_workload_is_rejected_before_scheduling(simulate):
         )
     with pytest.raises(ValueError, match="non-negative"):
         simulate([RequestSpec("bad", -1, 1, 1)], token_budget=1)
+    for output_tokens in (1, 3):
+        with pytest.raises(ValueError, match="positive output_tokens requires prompt_tokens"):
+            simulate(
+                [RequestSpec("no-model-input", 0, 0, output_tokens)],
+                token_budget=1,
+            )

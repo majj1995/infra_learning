@@ -14,7 +14,7 @@
 
 ## 输入
 
-工作负载用 `RequestSpec(request_id,arrival_step,prompt_tokens,output_tokens)` 表示。`arrival_step` 是离散到达边界，`output_tokens` 是业务输出长度。只要 `output_tokens>0`，Prefill model input 是全部 prompt tokens，并从末位置 logits 采样首个业务输出；之后仅有 `max(output_tokens-1,0)` 个已采样 token 需要作为 Decode model input。`token_budget` 约束 timeline 中的 model-input tokens，不是每请求配额，也不把采样输出再计一次。真实压测仍必须按[指标规范](../../reference/metrics.md)补齐时间、模型、版本、硬件、到达过程、终态和质量规则；step 不能冒充毫秒。
+工作负载用 `RequestSpec(request_id,arrival_step,prompt_tokens,output_tokens)` 表示。`arrival_step` 是离散到达边界，`output_tokens` 是业务输出长度。教学模型不凭空补 BOS：`output_tokens>0` 时必须有 `prompt_tokens>0`，Prefill model input 是全部 prompt tokens，并从末位置 logits 采样首个业务输出；之后仅有 `max(output_tokens-1,0)` 个已采样 token 需要作为 Decode model input。`token_budget` 约束 timeline 中的 model-input tokens，不是每请求配额，也不把采样输出再计一次。真实压测仍必须按[指标规范](../../reference/metrics.md)补齐时间、模型、版本、硬件、到达过程、终态和质量规则；step 不能冒充毫秒。
 
 ## 计算过程
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。先运行 `.venv/bin/python -m pytest tests/test_scheduler_simulator.py -v`，再把同一请求数组输入两个 simulator。`output_tokens=1` 的请求只能出现 Prefill event，不能额外出现 Decode；逻辑实验只比较 step 和 model-input work。任何 GPU/NPU 延迟、吞吐或利用率结论均为 `Hardware Required`。
+状态：`Syntax/Logic Checked`。先运行 `.venv/bin/python -m pytest tests/test_scheduler_simulator.py -v`，再把同一请求数组输入两个 simulator。`output_tokens=1` 的请求只能出现 Prefill event，不能额外出现 Decode；`prompt_tokens=0,output_tokens>0` 必须被拒绝，避免声称无 logits 来源也能产生首输出。逻辑实验只比较 step 和 model-input work。任何 GPU/NPU 延迟、吞吐或利用率结论均为 `Hardware Required`。
 
 ## 常见误区
 

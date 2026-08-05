@@ -52,7 +52,7 @@ Task 5 静态 batch 在开始前确定成员，执行中到达的请求只能等
 
 ## 输出与观测
 
-测试逐 step 求和以验证 `≤token_budget`，逐请求/phase 求和以验证 model-input work 守恒：有输出时 `P=prompt_tokens,D=max(output_tokens-1,0)`，无输出时两者为 0。`output=1` 用例锁定“Prefill 产生首输出、无 Decode input”，并验证 short 在 continuous 下早于 long 完成。真实 serving 还需 arrival/emit/done 单调时间戳，不能从 timeline 推断 TTFT、ITL 或 GPU 利用率。
+测试逐 step 求和以验证 `≤token_budget`，逐请求/phase 求和以验证 model-input work 守恒：合法的有输出请求必须 `prompt_tokens>0`，其 `P=prompt_tokens,D=max(output_tokens-1,0)`；无输出时两者为 0。`output=1` 用例锁定“Prefill 产生首输出、无 Decode input”，非法的零 prompt/正输出用例则锁定“没有 model input 就没有 logits 来源”。真实 serving 还需 arrival/emit/done 单调时间戳，不能从 timeline 推断 TTFT、ITL 或 GPU 利用率。
 
 ## 图解
 
