@@ -1,5 +1,7 @@
 import json
 import math
+from dataclasses import fields
+from typing import get_type_hints
 
 import pytest
 
@@ -53,21 +55,6 @@ class TinyCpuTensor:
 
     def mean(self):
         return _Scalar(sum(self.values) / len(self.values))
-
-    def isfinite(self):
-        return _BooleanTensor([math.isfinite(value) for value in self.values])
-
-
-class _BooleanTensor:
-    def __init__(self, values):
-        self.values = list(values)
-
-    def logical_not(self):
-        return _BooleanTensor([not value for value in self.values])
-
-    def sum(self):
-        return _Scalar(sum(self.values))
-
 
 class StatisticsDisabledTensor(TinyCpuTensor):
     def min(self):
@@ -187,6 +174,24 @@ class _NamedModuleModel:
         return self.modules.items()
 
 
+def test_tensor_snapshot_matches_brief_public_interface_exactly():
+    expected_types = {
+        "name": str,
+        "shape": tuple[int, ...],
+        "dtype": str,
+        "device": str,
+        "minimum": float | None,
+        "maximum": float | None,
+        "mean": float | None,
+        "sample": list[float],
+    }
+
+    assert [field.name for field in fields(snapshot_module.TensorSnapshot)] == list(
+        expected_types
+    )
+    assert get_type_hints(snapshot_module.TensorSnapshot) == expected_types
+
+
 def test_snapshot_converts_shape_dimensions_to_int_tuple():
     tensor = TinyCpuTensor([1.0, 2.0, 3.0, 4.0], shape=(True, 2))
 
@@ -203,8 +208,8 @@ def test_snapshot_json_is_stable_and_standard():
 
     assert rendered == (
         '{"device":"cpu","dtype":"float32","maximum":4.0,"mean":2.5,'
-        '"minimum":1.0,"name":"activations","non_finite_count":0,'
-        '"sample":[1.0,2.0],"shape":[2,2]}'
+        '"minimum":1.0,"name":"activations","sample":[1.0,2.0],'
+        '"shape":[2,2]}'
     )
     assert json.loads(rendered)["shape"] == [2, 2]
 
@@ -236,18 +241,18 @@ def test_snapshot_slices_on_device_and_only_copies_reduction_scalars():
         assert tensor.events.index(f"{label}.cpu") < tensor.events.index(f"{label}.item")
 
 
-def test_snapshot_encodes_nan_and_infinity_as_standard_json():
+def test_snapshot_omits_non_finite_sample_values_and_keeps_standard_json():
     tensor = TinyCpuTensor([math.nan, math.inf, -math.inf, 2.0])
 
     snapshot = snapshot_module.make_snapshot("unstable", tensor, max_values=4)
     rendered = snapshot.to_json()
 
-    assert snapshot.sample == [None, None, None, 2.0]
+    assert snapshot.sample == [2.0]
+    assert all(type(value) is float for value in snapshot.sample)
     assert snapshot.minimum is None
     assert snapshot.maximum is None
     assert snapshot.mean is None
-    assert snapshot.non_finite_count == 3
-    assert json.loads(rendered)["sample"] == [None, None, None, 2.0]
+    assert json.loads(rendered)["sample"] == [2.0]
     assert "NaN" not in rendered
     assert "Infinity" not in rendered
 

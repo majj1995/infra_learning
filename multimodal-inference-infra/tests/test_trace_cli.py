@@ -19,17 +19,6 @@ class _Scalar:
         return self.value
 
 
-class _FiniteMask:
-    def __init__(self, values):
-        self.values = values
-
-    def logical_not(self):
-        return _FiniteMask([not value for value in self.values])
-
-    def sum(self):
-        return _Scalar(sum(self.values))
-
-
 class _Tensor:
     def __init__(self, values, shape):
         self.values = list(values)
@@ -66,10 +55,6 @@ class _Tensor:
 
     def mean(self):
         return _Scalar(sum(self.values) / len(self.values))
-
-    def isfinite(self):
-        return _FiniteMask([True] * len(self.values))
-
 
 class _Handle:
     def __init__(self):
@@ -140,7 +125,6 @@ def _snapshot(name, shape):
         "maximum": 1.0,
         "mean": 0.5,
         "sample": [0.0],
-        "non_finite_count": 0,
     }
 
 

@@ -10,7 +10,7 @@
 
 ## 为什么存在
 
-只打印最终文本无法定位视觉 Token 数错、fusion 错位、某层 dtype 变化或 logits 异常。另一方面，无边界地保存完整 activation 会制造巨型文件并泄露输入。这个 lab 在源设备上先截取最多 8 个样本值，统计也在源设备归约后只搬 scalar；NaN/Inf 用 `null` 加 `non_finite_count` 表示。它提供证据链，不是 profiler，也不替代正确性评测。
+只打印最终文本无法定位视觉 Token 数错、fusion 错位、某层 dtype 变化或 logits 异常。另一方面，无边界地保存完整 activation 会制造巨型文件并泄露输入。这个 lab 在源设备上先截取最多 8 个样本值，统计也在源设备归约后只搬 scalar；截断窗口中的 NaN/Inf 不逐值写入 `sample`，非有限统计写为 `null`。它提供证据链，不是 profiler，也不替代正确性评测。
 
 ## 调用入口
 
@@ -32,9 +32,9 @@ python -m labs.model_trace.trace_qwen_vl \
 
 - **为什么存在：** 将任意 tensor-like 对象压缩成可审计、稳定、JSON-safe 的小记录。
 - **输入与形状：** 任意带 `shape/dtype/device` 的对象；只复制前 `max_values` 个展平值。
-- **运算与公式：** `detach→flatten→slice(on device)→cpu(sample only)`；min/max/mean 与 `isfinite` 在源设备归约，各自只把 scalar 搬 CPU。非有限 sample/stat 转为 `null`，`non_finite_count` 保存全张量的非有限元素数；不支持的后端操作也稳定降级为 `null`。
+- **运算与公式：** `detach→flatten→slice(on device)→cpu(sample only)`；min/max/mean 在源设备归约，各自只把 scalar 搬 CPU。截断窗口中的非有限 sample 值被省略，非有限或不受支持的统计稳定降级为 `null`；因此 `sample` 始终只含有限浮点数。
 - **参数与计算量：** 无参数；sample 设备到主机传输和内存均为 `O(max_values)`。reduction 仍扫描 `O(numel)` 并可能同步设备，因此它不是零开销 profiler，但不会为了统计复制整张 activation。
-- **输出与去向：** `TensorSnapshot(name,shape,dtype,device,minimum,maximum,mean,sample,non_finite_count)`，再进入 trace JSON。
+- **输出与去向：** `TensorSnapshot(name,shape,dtype,device,minimum,maximum,mean,sample)`，再进入 trace JSON；这与 lab brief 的公开接口完全一致。
 - **源码定位：** [snapshot.py](../../labs/model_trace/snapshot.py) 的 `make_snapshot`。
 - **可观测中间值：** snapshot 自身就是边界；稳定 JSON 使用排序 key 与 `allow_nan=False`，数值发散仍能落盘而不会二次序列化失败。
 
