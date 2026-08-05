@@ -37,14 +37,9 @@ flowchart LR
 
 ## 构建进度
 
-`01 基础与测量`、`02 Qwen-VL 原生模型` 和 `03 原生生成` 已实现。`python tools/check_docs.py` 当前只应报告以下后续计划章节缺失；该清单与 `chapter-manifest.json` 一一对应：
+`01 基础与测量`、`02 Qwen-VL 原生模型`、`03 原生生成` 和 `04 从问题到 vLLM` 已实现。`python tools/check_docs.py` 当前只应报告以下后续计划章节缺失；该清单与 `chapter-manifest.json` 一一对应：
 
 ```text
-textbook/04-from-problems-to-vllm/01-serving-requirements.md: file is missing
-textbook/04-from-problems-to-vllm/02-static-to-continuous-batching.md: file is missing
-textbook/04-from-problems-to-vllm/03-from-contiguous-to-paged-kv.md: file is missing
-textbook/04-from-problems-to-vllm/04-prefill-scheduling-and-prefix-reuse.md: file is missing
-textbook/04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md: file is missing
 textbook/05-vllm-architecture/01-processes-and-components.md: file is missing
 textbook/05-vllm-architecture/02-request-lifecycle-and-scheduler.md: file is missing
 textbook/05-vllm-architecture/03-kv-cache-manager.md: file is missing
