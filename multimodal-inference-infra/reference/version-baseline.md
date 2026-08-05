@@ -24,7 +24,7 @@
 
 | 验收对象 | 环境/结果 | 状态边界 |
 | --- | --- | --- |
-| Python 单元测试 | Python `3.12.10`；`119 passed, 7 skipped` | `Verified` 仅表示 CPU/local 测试运行；7 个 skip 均因本环境未安装 PyTorch，来自 sampling 可选测试；真实 Qwen 权重未运行 |
+| Python 单元测试 | Python `3.12.10`；`135 passed, 7 skipped` | `Verified` 仅表示 CPU/local 测试运行；7 个 skip 均因本环境未安装 PyTorch，来自 sampling 可选测试；真实 Qwen 权重未运行 |
 | 文档契约 | `uv run --frozen python tools/check_docs.py`；`validated 38 chapters` | `Verified` 仅表示结构、图数、全部本地 Markdown 文件/锚点链接与状态字段通过 |
 | NVIDIA CUDA | 当前安全探针未发现设备 | `Hardware Required` |
 | Ascend NPU | 当前安全探针未发现设备 | `Hardware Required` |
