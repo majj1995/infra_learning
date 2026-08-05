@@ -191,6 +191,102 @@ def test_ascend_versions_and_device_names_are_serialized(monkeypatch):
     assert facts.notes == []
 
 
+def test_nvidia_metadata_oserror_does_not_hide_available_device(monkeypatch):
+    probe = load_probe_module()
+
+    class FakeCuda:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def device_count():
+            return 1
+
+        @staticmethod
+        def get_device_name(_index: int):
+            return "NVIDIA available GPU"
+
+    fake_torch = SimpleNamespace(
+        version=SimpleNamespace(cuda="12.9"),
+        cuda=FakeCuda(),
+    )
+    monkeypatch.setattr(
+        probe.importlib.util,
+        "find_spec",
+        lambda name: object() if name == "torch" else None,
+    )
+    monkeypatch.setattr(probe.importlib, "import_module", lambda _name: fake_torch)
+
+    def metadata_version(name: str) -> str:
+        if name in {"torch", "vllm"}:
+            raise OSError("unreadable metadata")
+        return no_distribution(name)
+
+    monkeypatch.setattr(probe.metadata, "version", metadata_version)
+
+    facts = probe.probe_nvidia()
+
+    assert facts.available is True
+    assert facts.device_names == ["NVIDIA available GPU"]
+    assert facts.validation_state == "Verified"
+    assert facts.notes == [
+        "torch package metadata lookup failed (OSError).",
+        "vllm package metadata lookup failed (OSError).",
+    ]
+
+
+def test_ascend_metadata_valueerror_does_not_hide_available_device(monkeypatch):
+    probe = load_probe_module()
+
+    class FakeNpuApi:
+        @staticmethod
+        def is_available():
+            return True
+
+        @staticmethod
+        def device_count():
+            return 1
+
+        @staticmethod
+        def get_device_name(_index: int):
+            return "Ascend available NPU"
+
+    fake_torch = SimpleNamespace(__version__="2.9.0", npu=FakeNpuApi())
+    fake_torch_npu = SimpleNamespace(
+        npu=SimpleNamespace(get_cann_version=lambda: "9.0.0"),
+    )
+    modules = {"torch": fake_torch, "torch_npu": fake_torch_npu}
+    monkeypatch.setattr(
+        probe.importlib.util,
+        "find_spec",
+        lambda name: object() if name in modules else None,
+    )
+    monkeypatch.setattr(probe.importlib, "import_module", modules.__getitem__)
+
+    def metadata_version(name: str) -> str:
+        if name == "torch-npu":
+            raise ValueError("damaged framework metadata")
+        if name == "vllm":
+            return "0.18.0"
+        if name == "vllm-ascend":
+            raise ValueError("damaged package metadata")
+        return no_distribution(name)
+
+    monkeypatch.setattr(probe.metadata, "version", metadata_version)
+
+    facts = probe.probe_ascend()
+
+    assert facts.available is True
+    assert facts.device_names == ["Ascend available NPU"]
+    assert facts.framework_versions["vllm"] == "0.18.0"
+    assert facts.validation_state == "Verified"
+    assert facts.notes == [
+        "torch-npu package metadata lookup failed (ValueError).",
+        "vllm-ascend package metadata lookup failed (ValueError).",
+    ]
+
+
 def test_runtime_diagnostic_does_not_leak_exception_details(monkeypatch):
     probe = load_probe_module()
 

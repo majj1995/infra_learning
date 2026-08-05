@@ -124,7 +124,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Hardware Required`。Task 8 将提供 [backend probe](../../labs/backend_probe/probe.py)，用来记录真实 DP/TP/PP、compile/graph 与 quantization 能力；该脚本是分阶段依赖，本 Task 不创建占位实现。在此之前只可用[Task 6 分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 列出应采集指标，不能产出真实 collective、compile、graph 或 quantization 性能结论。
+状态：`Hardware Required`。[backend probe](../../labs/backend_probe/probe.py)只记录 NVIDIA/Ascend 设备可见性、已发现的框架/部分运行时版本、设备产品名、validation state 与脱敏 notes；它不探测 DP/TP/PP 拓扑、compile/graph mode 或 quantization capability。仍需用[Task 6 分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 列出应采集指标，并在目标设备分别验证 collective、compile、graph 与 quantization，不能从 probe 的 `available=true` 推导这些能力或性能。
 
 ## 常见误区
 

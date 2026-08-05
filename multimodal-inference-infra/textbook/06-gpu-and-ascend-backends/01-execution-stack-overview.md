@@ -14,7 +14,7 @@
 
 ## 输入
 
-共同输入是一次 `SchedulerOutput`、已装载权重、输入 token/多模态 embedding、block table 与采样参数。后端还需要自己的环境事实：设备是否可见、框架与运行时版本、设备名称、并行拓扑。仓库中的 [后端探针](../../labs/backend_probe/probe.py) 只采集这一小组安全事实；它不会枚举环境变量、路径、主机名或序列号。
+共同输入是一次 `SchedulerOutput`、已装载权重、输入 token/多模态 embedding、block table 与采样参数。后端还需要设备可见性、软件版本、设备名称和并行拓扑等环境事实。仓库中的[后端探针](../../labs/backend_probe/probe.py)只采集设备可见性、框架/部分运行时版本、设备名称与安全 notes；它不探测 DP/TP/PP 拓扑、compile/graph 或量化 capability，也不会枚举环境变量、路径、主机名或序列号。
 
 ## 计算过程
 
@@ -22,7 +22,7 @@
 
 | 层 | NVIDIA 路径 | Ascend 路径 | 可共享的语义 |
 | --- | --- | --- | --- |
-| vLLM Core | scheduler、KV metadata、executor | 同一套 vLLM Core | 请求进度、token budget、block identity |
+| vLLM Core | upstream scheduler、KV metadata、executor | 默认复用 upstream scheduler；recompute → `RecomputeSchedulerConfig`，dynamic-batch SLO → `SchedulerDynamicBatch` | 默认路径共享请求进度、token budget、block identity；可选 overlay 需单独验证 |
 | 后端适配 | `GPUWorker` / `GPUModelRunner` | `NPUPlatform` / `NPUWorker` / `NPUModelRunner` | worker 接口与执行契约 |
 | 框架与分派 | PyTorch CUDA | PyTorch + `torch_npu` PrivateUse1 | 张量/模块接口；不等于算子覆盖相同 |
 | 图与编译 | `torch.compile`、CUDA Graph | `AscendCompiler`、fusion pass、ACLGraph | “编译或回退”的控制意图 |
@@ -32,7 +32,7 @@
 
 ### 兼容基线
 
-本教材固定到 vLLM `v0.18.0`，但两个设备栈不能共用一行依赖：官方 vLLM CUDA wheel 基线使用 PyTorch `2.10.0`、CUDA `12.9.1`；vLLM-Ascend `v0.18.0` 的版本化安装页指定 PyTorch `2.9.0`、`torch-npu 2.9.0.post2`、CANN/NNAL `9.0.0`。完整证据、冲突处理和待硬件验证项见[兼容矩阵](../../reference/compatibility-matrix.md)。
+本教材固定到 vLLM `v0.18.0`，但两个设备栈不能共用一行依赖：官方 vLLM CUDA wheel 基线使用 PyTorch `2.10.0`、CUDA `12.9.1`；vLLM-Ascend release notes 的默认线是 CANN `8.5.1`、`torch-npu 2.9.0.post1+git4c901a4`、`triton-ascend 3.2.0.dev20260322`，升级 CANN `9.0.0` 时必须同步选择 `torch-npu 2.9.0.post2` 和 `triton-ascend 3.2.1`，版本化安装页再为该升级线指定 PyTorch/NNAL `2.9.0`/`9.0.0`。tag build-system 仍 pin 不同依赖，默认线 NNAL 未 pin；完整证据与 unresolved 项见[兼容矩阵](../../reference/compatibility-matrix.md)。
 
 ## 输出
 
@@ -44,9 +44,12 @@
 
 ```mermaid
 flowchart TB
-    Core["共享 vLLM Core<br/>SchedulerOutput / KV block identity"]
+    Core["共享 vLLM Core<br/>默认 upstream Scheduler / KV block identity"]
     Core --> GW["NVIDIA: GPUWorker + GPUModelRunner"]
-    Core --> NW["Ascend: NPUPlatform + NPUWorker + NPUModelRunner"]
+    Core --> NP["Ascend: NPUPlatform"]
+    NP --> NW["NPUWorker + NPUModelRunner"]
+    NP -.->|配置条件| SO["RecomputeSchedulerConfig<br/>SchedulerDynamicBatch"]
+    SO -.->|覆盖 config/class| Core
     GW --> PT["PyTorch CUDA dispatcher"]
     NW --> NPT["PyTorch + torch_npu / PrivateUse1"]
     PT --> CG["torch.compile / CUDA Graph"]
@@ -96,5 +99,6 @@ python -m labs.backend_probe.probe --json
 
 - [vLLM v0.18.0 GPU 安装](https://docs.vllm.ai/en/v0.18.0/getting_started/installation/gpu/)
 - [vLLM-Ascend v0.18.0 安装](https://docs.vllm.ai/projects/ascend/en/v0.18.0/installation.html)
+- [vLLM-Ascend v0.18.0 Release Notes](https://docs.vllm.ai/projects/ascend/en/v0.18.0/user_guide/release_notes.html)
 - [CUDA C Programming Guide 12.9.1](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-c-programming-guide/index.html)
 - [CANN 9.0.0 Release Notes](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/900/releasenote/release-notes.md)

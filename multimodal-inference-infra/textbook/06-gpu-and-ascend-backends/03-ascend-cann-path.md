@@ -12,15 +12,16 @@ Ascend 不是给 CUDA API 改名。vLLM-Ascend 用 platform plugin 接上相同�
 
 ## 调用入口
 
-vLLM-Ascend 的 `register()` 返回 `vllm_ascend.platform.NPUPlatform`。`NPUPlatform` 在 worker class 为 `auto` 时选择 `NPUWorker`，并注册 NPU attention backend、`AscendCompiler`、`ACLGraphWrapper` 和 `NPUCommunicator`。`NPUWorker.execute_model()` 调 `NPUModelRunner`；后者继承上游 `GPUModelRunner` 以复用 runner 契约，但在 NPU 包装上下文中适配执行，不能因此称为 CUDA 运行时。
+vLLM-Ascend 的 `register()` 返回 `vllm_ascend.platform.NPUPlatform`。`NPUPlatform` 在 worker class 为 `auto` 时选择 `NPUWorker`，并注册 NPU attention backend、`AscendCompiler`、`ACLGraphWrapper` 和 `NPUCommunicator`。scheduler 默认复用 upstream；`recompute_scheduler_enable` 会安装 `RecomputeSchedulerConfig`，dynamic-batch SLO 非 `-1` 时会选择 `vllm_ascend.core.scheduler_dynamic_batch.SchedulerDynamicBatch`。`NPUWorker.execute_model()` 调 `NPUModelRunner`；后者继承上游 `GPUModelRunner` 以复用 runner 契约，但在 NPU 包装上下文中适配执行，不能因此称为 CUDA 运行时。
 
-版本化 `v0.18.0` 安装页给出的可复现部署行是 vLLM/vLLM-Ascend `0.18.0`、PyTorch `2.9.0`、`torch-npu 2.9.0.post2`、CANN/NNAL `9.0.0`。另一个 latest 版本策略表仍列 CANN `8.5.1` 和不同的 `torch-npu` 构建；本教材把它登记为来源冲突，不把两行拼装。详见[兼容矩阵](../../reference/compatibility-matrix.md)。
+`v0.18.0` release notes 的默认运行线是 CANN `8.5.1`、`torch-npu 2.9.0.post1+git4c901a4`、`triton-ascend 3.2.0.dev20260322`；默认线没有 NNAL pin。若升级 CANN `9.0.0`，同一 release notes 要求同步升级 `torch-npu 2.9.0.post2` 与 `triton-ascend 3.2.1`，版本化安装页再为这条线 pin PyTorch `2.9.0` 和 NNAL `9.0.0`。tag `pyproject.toml` 的 `torch-npu==2.9.0` / `triton-ascend==3.2.0` 是另一组 build 依赖冲突，不能冒充运行线。详见[兼容矩阵](../../reference/compatibility-matrix.md)。
 
 ## 关键对象
 
 | 对象 | 角色 | 版本特定事实 |
 | --- | --- | --- |
 | `NPUPlatform` | 后端注册与 capability hook | `device_type="npu"`、PrivateUse1、选择 NPU worker/attention/compiler/communicator |
+| scheduler 接点 | 默认 upstream；条件式覆盖 config/class | recompute → `RecomputeSchedulerConfig`；dynamic-batch SLO → `SchedulerDynamicBatch` |
 | `NPUWorker` | 初始化设备、profile 非 KV 占用、装载与执行 | `determine_available_memory()` 用请求预算减去 profile 的非 KV 占用 |
 | `NPUModelRunner` | 复用 runner 数据契约并实现 NPU 执行 | 继承 `GPUModelRunner` 不表示运行 CUDA kernel |
 | `torch_npu` | PyTorch NPU device 与算子分派桥 | 版本必须与 PyTorch/CANN 行匹配 |
@@ -28,11 +29,11 @@ vLLM-Ascend 的 `register()` 返回 `vllm_ascend.platform.NPUPlatform`。`NPUPla
 | `ACLGraphWrapper` | 按 descriptor capture/replay NPU graph | 约束不匹配时调用原 runnable |
 | `NPUCommunicator` / HCCL | rank 间 collective | 数学语义可与 NCCL 对照，API、拓扑和调试方式不同 |
 
-硬件标签也必须按来源写：安装页对 A2 CPU-only build 明示 `SOC_VERSION=ascend910b1`，对 A3 明示 `SOC_VERSION=ascend910_9391`，并分别提供 `v0.18.0` 与 `v0.18.0-a3` 镜像。本教材把前者作为“910B/A2”证据；对用户常说的“910C”，只记录版本页可证明的 A3/`ascend910_9391`，不宣称它覆盖所有 910C 变体。
+硬件标签也必须按来源写：安装页对 Atlas A2 CPU-only build 明示 `SOC_VERSION=ascend910b1`，对 Atlas A3 明示 `SOC_VERSION=ascend910_9391`，并分别提供 `v0.18.0` 与 `v0.18.0-a3` 镜像。官方页面没有建立“910C”到 A3 或 `ascend910_9391` 的映射；如果用户只给出“910C”，结论必须保持 **unknown**，取得 exact product/SOC 后才能选择 image 或 `SOC_VERSION`。
 
 ## 执行时序
 
-1. `NPUWorker` 接收共享的 `SchedulerOutput`，runner 更新 input batch、block table 和 attention metadata。
+1. 默认 upstream scheduler，或配置启用的 Ascend recompute/dynamic-batch scheduler overlay，产生 `SchedulerOutput`；`NPUWorker` 接收后由 runner 更新 input batch、block table 和 attention metadata。
 2. runner/compile wrapper 选择 eager、编译图或匹配的 ACLGraph replay。
 3. PyTorch dispatcher 通过 `torch_npu`/PrivateUse1 进入 Ascend 算子或自定义算子。
 4. CANN Runtime 设置 device/stream，并把算子或已加载 kernel 任务提交到 stream；AI Core/Vector Core 执行。
@@ -128,13 +129,14 @@ python -m labs.backend_probe.probe --json
 
 1. `NPUModelRunner` 继承 `GPUModelRunner` 就是在 NPU 上模拟 CUDA；它复用的是上层 runner 契约。
 2. ACLGraph 是任何 shape 都能 replay 的动态图；descriptor、buffer 和算子能力有明确约束。
-3. A3 的一个 `SOC_VERSION` 足以证明所有“910C”型号；官方版本页没有给出这个泛化结论。
+3. 把用户给出的“910C”直接映射成 Atlas A3/`ascend910_9391`；官方版本页没有建立该映射，必须先获取 exact product/SOC。
 4. 把 latest 版本策略表和 `v0.18.0` 安装页各取一半；这会制造未经官方发布的混合栈。
 5. `npu-smi` 能定位 operator 慢点；它是健康/资源概览，不是算子时间线。
 
 ## 参考资料
 
 - [vLLM-Ascend v0.18.0 Installation](https://docs.vllm.ai/projects/ascend/en/v0.18.0/installation.html)
+- [vLLM-Ascend v0.18.0 Release Notes](https://docs.vllm.ai/projects/ascend/en/v0.18.0/user_guide/release_notes.html)
 - [vLLM-Ascend ACL Graph design](https://docs.vllm.ai/projects/ascend/en/v0.18.0/developer_guide/Design_Documents/ACL_Graph.html)
 - [vLLM-Ascend Service Profiling Guide](https://docs.vllm.ai/projects/ascend/en/v0.18.0/developer_guide/performance_and_debug/service_profiling_guide.html)
 - [CANN 9.0.0 Runtime APIs](https://www.hiascend.com/document/detail/en/CANNCommunityEdition/900/API/runtimeapi/aclcppdevg_03_1952.html)

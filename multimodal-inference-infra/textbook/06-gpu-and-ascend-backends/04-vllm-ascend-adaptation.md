@@ -8,9 +8,9 @@
 
 ## 为什么存在
 
-把整个 vLLM fork 成两套会让 scheduler、KV 管理和服务协议迅速分叉；只替换一两个 CUDA 调用又覆盖不了 attention、graph、通信和内存差异。vLLM 的 platform interface 提供中间边界：共享 Core 定义执行契约，vLLM-Ascend 插件在设备接缝处注册一组 NPU 实现。
+把整个 vLLM fork 成两套会让 scheduler、KV 管理和服务协议迅速分叉；只替换一两个 CUDA 调用又覆盖不了 attention、graph、通信和内存差异。vLLM 的 platform interface 提供中间边界：共享 Core 定义执行契约，vLLM-Ascend 插件在设备接缝处注册一组 NPU 实现。默认 scheduler 仍来自 upstream，但插件也提供两个条件式 overlay：recompute 配置替换 scheduler config，dynamic-batch SLO 配置替换 scheduler class。
 
-这条边界也决定排障归属。若请求从 `WAITING` 到 `RUNNING` 的 Core 状态错误，先看上游 scheduler；若同一 `SchedulerOutput` 在 NPU 上出现算子、graph 或 HCCL 问题，才进入插件和 CANN 层。
+这条边界也决定排障归属。若请求从 `WAITING` 到 `RUNNING` 的状态错误，先确认是否启用了 Ascend scheduler overlay：默认路径查 upstream scheduler，recompute/dynamic-batch SLO 路径同时查插件配置/实现；若同一 `SchedulerOutput` 在 NPU 上出现算子、graph 或 HCCL 问题，才进入 worker/runner 和 CANN 层。
 
 ## 调用入口
 
@@ -22,13 +22,15 @@
 - `ACLGraphWrapper`；
 - `NPUCommunicator`。
 
+此外，`check_and_update_config()` 仅在条件命中时改变 scheduler：`recompute_scheduler_enable` 通过 `RecomputeSchedulerConfig.initialize_from_config()` 覆盖 `vllm_config.scheduler_config`；`SLO_limits_for_dynamic_batch != -1` 时把 `scheduler_cls` 设为 `vllm_ascend.core.scheduler_dynamic_batch.SchedulerDynamicBatch`。条件均未命中时才是纯 upstream scheduler。
+
 `NPUModelRunner(GPUModelRunner)` 是值得特别说明的复用：父类提供 V1 batch、block table、sampling 等结构，但子类与包装上下文把 device、operator、graph 和通信落到 NPU。类继承关系不是硬件执行关系。
 
 ## 关键对象
 
 | vLLM 共享/默认对象 | vLLM-Ascend 接点 | 适配后行为 |
 | --- | --- | --- |
-| `EngineCore` / `Scheduler` | 不替换 | 继续产出相同 `SchedulerOutput` 和请求状态 |
+| `EngineCore` / scheduler 边界 | 默认复用 upstream；recompute → `RecomputeSchedulerConfig`；dynamic-batch SLO → `SchedulerDynamicBatch` | EngineCore/worker 契约仍共享；可选 scheduler config/class 属插件 overlay，行为需单独验证 |
 | `KVCacheManager` / `BlockPool` | 不替换逻辑层 | block identity/refcount 保持；物理 tensor 由 NPU runner 分配 |
 | platform interface | `NPUPlatform` | 报告 NPU capability，注册下面各 hook |
 | `GPUWorker` | `NPUWorker` | NPU 初始化、memory profile、load/execute |
@@ -40,21 +42,21 @@
 ## 执行时序
 
 1. 启动时加载插件并实例化 `NPUPlatform`。
-2. platform 根据配置填写 worker、attention、compiler、graph 和 communicator 类。
-3. 共享 Core 调度请求；executor 仍按统一 worker 接口分发 `SchedulerOutput`。
+2. platform 根据配置填写 worker、attention、compiler、graph 和 communicator 类，并按 recompute/dynamic-batch SLO 条件保留 upstream scheduler 或覆盖 config/class。
+3. 默认或条件式 scheduler 调度请求；executor 仍按统一 worker 接口分发 `SchedulerOutput`。
 4. `NPUWorker` 交给 `NPUModelRunner`，runner 复用上游数据结构，调用 Ascend attention/custom ops。
 5. compiler/ACLGraph 选择编译、捕获、重放或 eager 回退；并行路径经 HCCL。
-6. runner output 回到共享 scheduler/output processor，后端对象不拥有请求生命周期真相。
+6. runner output 回到当前选定的 scheduler/output processor；请求生命周期契约仍由 EngineCore 侧维护，但启用 overlay 时 scheduler 行为不能只归因于 upstream。
 
 ```mermaid
 sequenceDiagram
     participant L as vLLM plugin loader
     participant P as NPUPlatform
-    participant C as Shared EngineCore
+    participant C as EngineCore + selected scheduler
     participant W as NPUWorker / NPUModelRunner
     participant B as Ascend compiler/ops/ACLGraph/HCCL
     L->>P: register() -> NPUPlatform
-    P-->>L: worker, attention, compiler, graph, communicator hooks
+    P-->>L: device hooks + optional scheduler config/class overlay
     C->>W: execute_model(SchedulerOutput)
     W->>W: reuse V1 runner structures
     W->>B: NPU-specific forward/collective
@@ -71,7 +73,7 @@ sequenceDiagram
 
 | 时点 | 共享状态 | Ascend 专属状态 |
 | --- | --- | --- |
-| platform 初始化 | engine/config 已建立 | NPU capability 与实现类已注册 |
+| platform 初始化 | engine/config 已建立 | NPU capability 已注册；scheduler 默认 upstream，或按条件覆盖 config/class |
 | worker 初始化 | executor rank 已确定 | NPU device、HCCL communicator、runner 建立 |
 | cache 初始化 | Core block metadata/预算 | NPU KV tensor 与 allocator 状态 |
 | 首次 eligible batch | request/token 状态推进 | compile/capture cache 生成 |
@@ -92,10 +94,14 @@ sequenceDiagram
 
 ```mermaid
 flowchart TB
-    API["API / InputProcessor"] --> CORE["共享 V1 EngineCore<br/>Scheduler + KVCacheManager"]
+    API["API / InputProcessor"] --> CORE["共享 V1 EngineCore<br/>默认 upstream Scheduler + KVCacheManager"]
     CORE --> EX["共享 Executor contract"]
     EX --> CUDA["上游 CUDA platform"]
     EX --> PLUG["vllm_ascend.register() -> NPUPlatform"]
+    PLUG -.->|recompute_scheduler_enable| RS["RecomputeSchedulerConfig"]
+    PLUG -.->|dynamic-batch SLO != -1| DS["SchedulerDynamicBatch"]
+    RS -.->|覆盖 scheduler config| CORE
+    DS -.->|覆盖 scheduler class| CORE
     CUDA --> GW["GPUWorker / GPUModelRunner"]
     CUDA --> CB["CUDA attention / compile / graph / NCCL"]
     PLUG --> NW["NPUWorker / NPUModelRunner"]
@@ -110,12 +116,17 @@ flowchart TB
 ```mermaid
 flowchart LR
     X{"问题首次出现在哪里?"}
-    X -- request state/token budget --> C["共享 Core / scheduler"]
+    X -- request state/token budget --> S{"Ascend scheduler overlay enabled?"}
+    S -- no --> C["upstream scheduler"]
+    S -- recompute --> RC["RecomputeSchedulerConfig"]
+    S -- dynamic-batch SLO --> DB["SchedulerDynamicBatch"]
     X -- worker init/memory profile --> W["NPUWorker"]
     X -- batch/slot/forward --> R["NPUModelRunner"]
     X -- attention/compile/graph --> O["Ascend backend + CANN"]
     X -- cross-rank --> H["NPUCommunicator + HCCL"]
     C --> V["用共同契约测试"]
+    RC --> V
+    DB --> V
     W --> P["目标 NPU trace"]
     R --> P
     O --> P
@@ -142,7 +153,7 @@ python -m labs.backend_probe.probe --json
 
 ## 常见误区
 
-1. vLLM-Ascend 替换 scheduler；正常路径复用上游 Core/scheduler，主要替换设备接点。
+1. vLLM-Ascend 总是替换或从不替换 scheduler；默认路径复用 upstream，但 recompute 和 dynamic-batch SLO 配置会条件式覆盖 scheduler config/class。
 2. 继承 `GPUModelRunner` 等于复用 CUDA kernel；复用的是 Python 契约和部分 runner 逻辑。
 3. 能加载模型等于所有量化、attention、graph 和多模态特性都支持；必须查版本化矩阵并实测。
 4. 输出 token 相同就证明性能移植完成；功能、数值、性能和可观测性是四种验证。

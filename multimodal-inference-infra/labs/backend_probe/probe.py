@@ -51,6 +51,24 @@ def _installed_version(distribution: str) -> str | None:
         return None
 
 
+def _record_optional_version(
+    distribution: str,
+    key: str,
+    versions: dict[str, str],
+    notes: list[str],
+) -> None:
+    try:
+        version = _installed_version(distribution)
+    except (OSError, ValueError) as error:
+        notes.append(
+            f"{distribution} package metadata lookup failed "
+            f"({type(error).__name__})."
+        )
+        return
+    if version:
+        versions[key] = version
+
+
 def _version_text(value: object) -> str | None:
     if isinstance(value, str):
         text = value.strip()
@@ -64,10 +82,18 @@ def _version_text(value: object) -> str | None:
     return None
 
 
-def _module_version(module: Any, distribution: str) -> str | None:
-    return _version_text(getattr(module, "__version__", None)) or _installed_version(
-        distribution
-    )
+def _record_module_version(
+    module: Any,
+    distribution: str,
+    key: str,
+    versions: dict[str, str],
+    notes: list[str],
+) -> None:
+    version = _version_text(getattr(module, "__version__", None))
+    if version:
+        versions[key] = version
+        return
+    _record_optional_version(distribution, key, versions, notes)
 
 
 def _safe_device_name(device_api: Any, index: int) -> str:
@@ -76,20 +102,26 @@ def _safe_device_name(device_api: Any, index: int) -> str:
     return name.strip()[:128] or f"device-{index}"
 
 
-def _unavailable(kind: str, versions: dict[str, str], note: str) -> BackendFacts:
+def _unavailable(
+    kind: str,
+    versions: dict[str, str],
+    note: str,
+    prior_notes: Sequence[str] = (),
+) -> BackendFacts:
     return BackendFacts(
         kind=kind,
         available=False,
         framework_versions=versions,
         device_names=[],
         validation_state="Hardware Required",
-        notes=[note],
+        notes=[*prior_notes, note],
     )
 
 
 def probe_nvidia() -> BackendFacts:
     """Discover PyTorch CUDA devices without requiring CUDA at import time."""
     versions: dict[str, str] = {}
+    notes: list[str] = []
     try:
         if importlib.util.find_spec("torch") is None:
             return _unavailable(
@@ -99,26 +131,25 @@ def probe_nvidia() -> BackendFacts:
             )
 
         torch = importlib.import_module("torch")
-        torch_version = _module_version(torch, "torch")
-        if torch_version:
-            versions["torch"] = torch_version
+        _record_module_version(torch, "torch", "torch", versions, notes)
         cuda_version = _version_text(getattr(getattr(torch, "version", None), "cuda", None))
         if cuda_version:
             versions["cuda"] = cuda_version
-        vllm_version = _installed_version("vllm")
-        if vllm_version:
-            versions["vllm"] = vllm_version
+        _record_optional_version("vllm", "vllm", versions, notes)
 
         cuda = torch.cuda
         if not cuda.is_available():
             return _unavailable(
-                "nvidia", versions, "CUDA runtime did not report an available device."
+                "nvidia",
+                versions,
+                "CUDA runtime did not report an available device.",
+                notes,
             )
 
         count = int(cuda.device_count())
         if count <= 0:
             return _unavailable(
-                "nvidia", versions, "CUDA runtime reported zero devices."
+                "nvidia", versions, "CUDA runtime reported zero devices.", notes
             )
         names = [_safe_device_name(cuda, index) for index in range(count)]
 
@@ -135,19 +166,21 @@ def probe_nvidia() -> BackendFacts:
             framework_versions=dict(sorted(versions.items())),
             device_names=names,
             validation_state="Verified",
-            notes=[],
+            notes=notes,
         )
     except _PROBE_ERRORS as error:
         return _unavailable(
             "nvidia",
             dict(sorted(versions.items())),
             f"CUDA runtime discovery failed ({type(error).__name__}).",
+            notes,
         )
 
 
 def probe_ascend() -> BackendFacts:
     """Discover torch_npu devices without requiring CANN at import time."""
     versions: dict[str, str] = {}
+    notes: list[str] = []
     try:
         if importlib.util.find_spec("torch_npu") is None:
             return _unavailable(
@@ -164,18 +197,14 @@ def probe_ascend() -> BackendFacts:
 
         torch = importlib.import_module("torch")
         torch_npu = importlib.import_module("torch_npu")
-        torch_version = _module_version(torch, "torch")
-        if torch_version:
-            versions["torch"] = torch_version
-        torch_npu_version = _module_version(torch_npu, "torch-npu")
-        if torch_npu_version:
-            versions["torch_npu"] = torch_npu_version
-        vllm_version = _installed_version("vllm")
-        if vllm_version:
-            versions["vllm"] = vllm_version
-        plugin_version = _installed_version("vllm-ascend")
-        if plugin_version:
-            versions["vllm_ascend"] = plugin_version
+        _record_module_version(torch, "torch", "torch", versions, notes)
+        _record_module_version(
+            torch_npu, "torch-npu", "torch_npu", versions, notes
+        )
+        _record_optional_version("vllm", "vllm", versions, notes)
+        _record_optional_version(
+            "vllm-ascend", "vllm_ascend", versions, notes
+        )
 
         cann_version_fn = getattr(getattr(torch_npu, "npu", None), "get_cann_version", None)
         if callable(cann_version_fn):
@@ -186,13 +215,16 @@ def probe_ascend() -> BackendFacts:
         npu = torch.npu
         if not npu.is_available():
             return _unavailable(
-                "ascend", versions, "Ascend runtime did not report an available device."
+                "ascend",
+                versions,
+                "Ascend runtime did not report an available device.",
+                notes,
             )
 
         count = int(npu.device_count())
         if count <= 0:
             return _unavailable(
-                "ascend", versions, "Ascend runtime reported zero devices."
+                "ascend", versions, "Ascend runtime reported zero devices.", notes
             )
         names = [_safe_device_name(npu, index) for index in range(count)]
 
@@ -202,13 +234,14 @@ def probe_ascend() -> BackendFacts:
             framework_versions=dict(sorted(versions.items())),
             device_names=names,
             validation_state="Verified",
-            notes=[],
+            notes=notes,
         )
     except _PROBE_ERRORS as error:
         return _unavailable(
             "ascend",
             dict(sorted(versions.items())),
             f"Ascend runtime discovery failed ({type(error).__name__}).",
+            notes,
         )
 
 

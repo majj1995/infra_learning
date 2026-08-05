@@ -22,7 +22,7 @@
 4. 固定的 tokenized requests、sampling seed/确定性设置、并发与 KV 配置；
 5. 功能容差、SLO、内存上限和必须保留的 profiler 证据。
 
-[兼容矩阵](../../reference/compatibility-matrix.md)给出本教材的两条基线；[后端探针](../../labs/backend_probe/probe.py)提供其中一小部分运行环境事实，不能替代模型/算子支持检查。
+[兼容矩阵](../../reference/compatibility-matrix.md)分别给出 NVIDIA 行、Ascend 默认线和 CANN 9.0 升级线；[后端探针](../../labs/backend_probe/probe.py)只提供其中一小部分运行环境事实，不能替代依赖行、scheduler 配置或模型/算子支持检查。
 
 ## 计算过程
 
@@ -30,7 +30,7 @@
 
 | 检查层 | 可直接复用 | 必须后端验证 | 失败时动作 |
 | --- | --- | --- | --- |
-| Core | request 状态、scheduled token、逻辑 KV block 契约 | plugin 是否仍遵守接口 | 先最小化到 scheduler/runner 边界 |
+| Core / scheduler | EngineCore、request 状态和逻辑 KV block 契约；默认 Ascend 路径复用 upstream scheduler | 是否启用 recompute `RecomputeSchedulerConfig` 或 dynamic-batch `SchedulerDynamicBatch` overlay，以及它们是否仍遵守 worker/output 契约 | 先记录 scheduler 配置，再最小化到 scheduler/runner 边界 |
 | 版本 | 同一个 vLLM release 名 | CUDA 与 Ascend 各自 torch/runtime 行 | 不混装；回到一条官方发布行 |
 | 模型 | tokenizer/config 与业务语义 | model class、dtype、量化、multimodal、attention 支持 | 查版本化 support matrix，缩小特性 |
 | 算子/编译 | 数学目标 | kernel 覆盖、精度、dynamic shape、fallback | 保存 operator/compile trace |
@@ -41,7 +41,7 @@
 
 ### 验证顺序
 
-先做 import-safe probe 和版本核对；再单设备 eager；然后开启 compile/graph；随后独立验证 collective；最后才组合多卡、并发和多模态。每一步保留上一步作为对照。这样出现差异时，新增变量只有一类。
+先做 import-safe probe 和版本核对，记录 upstream/recompute/dynamic-batch scheduler 选择；再单设备 eager；然后开启 compile/graph；随后独立验证 collective；最后才组合多卡、并发和多模态。每一步保留上一步作为对照。这样出现差异时，新增变量只有一类。
 
 数值对照应选任务相关容差：不要只看最终 token，也比较 selected logits/hidden-state 摘要（在数据政策允许时）、finish reason、processed token 数和 KV reuse。性能对照则先 warm-up，分开 TTFT/ITL/吞吐/峰值内存，并保存设备 timeline。
 
@@ -64,9 +64,15 @@
 
 ```mermaid
 flowchart TD
-    S["固定模型、请求与目标硬件"] --> V{"软件是否来自一条官方兼容行?"}
+    START["固定模型、请求与目标硬件"] --> V{"软件是否来自一条官方兼容行?"}
     V -- no --> VX["停止：修复版本组合"]
-    V -- yes --> M{"模型 / dtype / quant / multimodal<br/>在版本化矩阵中支持?"}
+    V -- yes --> SP{"Ascend scheduler path?"}
+    SP -- default --> SU["upstream scheduler"]
+    SP -- recompute --> SR["RecomputeSchedulerConfig"]
+    SP -- dynamic-batch SLO --> SD["SchedulerDynamicBatch"]
+    SU --> M{"模型 / dtype / quant / multimodal<br/>在版本化矩阵中支持?"}
+    SR --> M
+    SD --> M
     M -- no/unknown --> MX["缩小特性或 Hardware Required"]
     M -- yes --> E["单设备 eager 功能与数值对照"]
     E --> EP{"通过容差?"}
@@ -121,7 +127,7 @@ python -m labs.backend_probe.probe --json
 3. eager 通过就默认 graph 通过；capture 有额外的 shape、地址、算子和 side-effect 约束。
 4. 单卡结果能证明多卡；collective 的顺序、拓扑和通信库是新增变量。
 5. 最终 token 一样就可宣布性能等价；性能必须在统一 workload/指标定义下分别取 trace。
-6. 用一个笼统“910C”标签覆盖所有 A3/SoC；必须保留官方来源的精确产品/SoC 口径。
+6. 把用户提供的“910C”直接映射为 Atlas A3/`ascend910_9391`；该映射在官方 `v0.18.0` 页面中是 **unknown**，必须先取得 exact product/SOC。
 
 ## 参考资料
 
