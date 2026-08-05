@@ -1,0 +1,52 @@
+[
+  {
+    "path": "chapters/01-serving-context.md",
+    "required_headings": ["学习目标", "为什么存在", "输入", "计算过程", "输出", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/01-serving-context.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/02-request-ingress.md",
+    "required_headings": ["学习目标", "为什么存在", "输入", "计算过程", "输出", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/02-request-ingress.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/03-model-execution.md",
+    "required_headings": ["学习目标", "为什么存在", "调用入口", "关键对象", "执行时序", "状态变化", "输出与观测", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/03-model-execution.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/04-memory-and-cache.md",
+    "required_headings": ["学习目标", "为什么存在", "输入", "计算过程", "输出", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/04-memory-and-cache.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/05-scheduling-and-parallelism.md",
+    "required_headings": ["学习目标", "为什么存在", "调用入口", "关键对象", "执行时序", "状态变化", "输出与观测", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/05-scheduling-and-parallelism.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/06-distributed-serving.md",
+    "required_headings": ["学习目标", "为什么存在", "输入", "计算过程", "输出", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/06-distributed-serving.md"],
+    "status": "Draft"
+  },
+  {
+    "path": "chapters/07-observability-and-incident-response.md",
+    "required_headings": ["学习目标", "为什么存在", "调用入口", "关键对象", "执行时序", "状态变化", "输出与观测", "图解", "源码入口", "实验", "常见误区", "参考资料"],
+    "min_mermaid": 1,
+    "required_links": ["reference/source-registry.md", "labs/07-observability-and-incident-response.md"],
+    "status": "Draft"
+  }
+]
+
