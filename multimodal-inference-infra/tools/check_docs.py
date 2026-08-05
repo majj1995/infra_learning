@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 
 ALLOWED_STATUSES = {"Verified", "Syntax/Logic Checked", "Hardware Required"}
@@ -35,6 +36,7 @@ def validate_repository(root: Path) -> list[str]:
         if entry is not None:
             valid_entries.append(entry)
 
+    reported_required_targets: set[tuple[Path, Path]] = set()
     for entry in valid_entries:
         chapter_path = root / entry["path"]
         if not chapter_path.exists():
@@ -68,6 +70,8 @@ def validate_repository(root: Path) -> list[str]:
                 errors.append(
                     f'{entry["path"]}: required link target {required_link!r} is missing'
                 )
+                reported_required_targets.add((chapter_path.resolve(), target.resolve()))
+    errors.extend(_validate_all_local_markdown_links(root, reported_required_targets))
     return errors
 
 
@@ -148,9 +152,60 @@ def _find_required_link_target(
     return None
 
 
-def main() -> int:
+def _validate_all_local_markdown_links(
+    root: Path, reported_required_targets: set[tuple[Path, Path]]
+) -> list[str]:
+    root = root.resolve()
+    errors: list[str] = []
+    for markdown_path in sorted(root.rglob("*.md")):
+        relative_source = markdown_path.relative_to(root).as_posix()
+        text = CODE_SPANS.sub("", markdown_path.read_text(encoding="utf-8"))
+        for raw_target in MARKDOWN_LINK.findall(text):
+            if raw_target.startswith(("http://", "https://", "mailto:", "/")):
+                continue
+            target_text, separator, fragment = raw_target.partition("#")
+            target_text = unquote(target_text.split("?", 1)[0])
+            target = (
+                markdown_path
+                if not target_text
+                else (markdown_path.parent / target_text).resolve()
+            )
+            if root not in target.parents and target != root:
+                continue
+            if not target.exists():
+                key = (markdown_path.resolve(), target.resolve())
+                if key not in reported_required_targets:
+                    errors.append(
+                        f"{relative_source}: local link target {target_text!r} is missing"
+                    )
+                continue
+            if separator and target.suffix.lower() == ".md":
+                anchors = _markdown_anchors(target.read_text(encoding="utf-8"))
+                decoded_fragment = unquote(fragment).lower()
+                if decoded_fragment not in anchors:
+                    target_label = target_text if target_text else markdown_path.name
+                    errors.append(
+                        f"{relative_source}: anchor '#{fragment}' is missing in {target_label!r}"
+                    )
+    return errors
+
+
+def _markdown_anchors(text: str) -> set[str]:
+    without_code = CODE_SPANS.sub("", text)
+    anchors: set[str] = set()
+    occurrences: dict[str, int] = {}
+    for match in re.finditer(r"^#{1,6}\s+(.+?)\s*#*\s*$", without_code, re.MULTILINE):
+        heading = re.sub(r"<[^>]+>", "", match.group(1)).strip().lower()
+        slug = re.sub(r"[^\w\- ]", "", heading, flags=re.UNICODE).replace(" ", "-")
+        duplicate_index = occurrences.get(slug, 0)
+        occurrences[slug] = duplicate_index + 1
+        anchors.add(slug if duplicate_index == 0 else f"{slug}-{duplicate_index}")
+    return anchors
+
+
+def main(root: Path | None = None) -> int:
     """Print validation errors, or the number of validated chapters."""
-    root = Path(__file__).resolve().parent.parent
+    root = root if root is not None else Path(__file__).resolve().parent.parent
     errors = validate_repository(root)
     if errors:
         print("\n".join(errors))

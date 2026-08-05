@@ -1,8 +1,8 @@
 # 通用张量形状与内存基线
 
-本指南的统一输入是 [canonical-vlm-scene.svg](../assets/samples/canonical-vlm-scene.svg) 与 [canonical_request.py](../labs/common/canonical_request.py) 定义的请求：识别三个彩色几何对象并逐字读取标签 `VLM-7`。请求使用贪心解码（不采样）、种子 `7` 和 `max_new_tokens=32`。
+本指南的统一模型输入是固定 raster [canonical-vlm-scene.png](../assets/samples/canonical-vlm-scene.png)，其语义参考图为 [canonical-vlm-scene.svg](../assets/samples/canonical-vlm-scene.svg)，字节级可重建源为标准库脚本 [render_canonical_raster.py](../tools/render_canonical_raster.py)。[canonical_request.py](../labs/common/canonical_request.py) 保存仓库内 identity、媒体类型和实际 SHA-256（当前 PNG 为 `3eef51223eac4baa61017ece05cb96ceae67c2d2d51493faa1a5de25c48b04e9`）。请求识别三个彩色几何对象并逐字读取标签 `VLM-7`，使用贪心解码、种子 `7` 和 `max_new_tokens=32`。
 
-源 SVG 固定为 `480×288`；下文 `448×672`、`grid=(1,32,48)` 是单独锁定的 **Teaching Shape Record**，用于贯穿公式和逐层图。二者不是一次真实 processor 调用的输入/输出对，禁止把教学网格标成 canonical SVG 的观测值。纯公式与表格为 `Syntax/Logic Checked`；权重加载后的实际 shape 为 `Hardware Required`。
+PNG 与 SVG 图源均固定为 `480×288`；下文 `448×672`、`grid=(1,32,48)` 是单独锁定的 **Teaching Shape Record**，用于贯穿公式和逐层图。两者不是一次真实 processor 调用的输入/输出对，禁止把教学网格标成 canonical PNG 的观测值。纯公式、raster 重建和 fake adapter 边界为 `Syntax/Logic Checked`；权重加载后的实际 shape 为 `Hardware Required`。
 
 ## 视觉 Token 的纯计算
 
@@ -22,7 +22,7 @@ flowchart LR
     D --> E[merged visual tokens]
 ```
 
-这个公式不宣称任何特定 Qwen 版本的处理器输出。实际的 `(grid_t, grid_h, grid_w)` 必须从所选模型修订版的处理器读取，并由 [trace_qwen_vl.py](../labs/model_trace/trace_qwen_vl.py) 记录。
+这个公式不宣称任何特定 Qwen 版本的处理器输出。实际的 `(grid_t, grid_h, grid_w)` 必须从所选模型修订版的处理器读取，并由单次 [trace_qwen_vl.py](../labs/model_trace/trace_qwen_vl.py) 或完整 [run_canonical_qwen.py](../labs/native_generation/run_canonical_qwen.py) 记录。
 
 ## KV Cache 的纯内存计算
 
@@ -76,7 +76,9 @@ BF16 下，若为全部 28 层保存连续 KV，纯载荷为：
 
 ## 原生生成的 shape 与 cache 时点
 
-[generate.py](../labs/native_generation/generate.py) 的两条 loop 都只从末位置 `logits[:, -1, :]` 得到 `[B,152064]` 决策张量，再返回 `[B]` token IDs，并把它 unsqueeze 为 `[B,1]` 追加。naïve 路径每步 model input 为 `[B,480+i]` 且不保存 cache；cached 路径依次为 `[B,480]`、`[B,1]`、`[B,1]`。
+[generate.py](../labs/native_generation/generate.py) 的两条教学 loop 都只从末位置 `logits[:, -1, :]` 得到 `[B,152064]` 决策张量，再返回 `[B]` token IDs，并把它 unsqueeze 为 `[B,1]` 追加。naïve 路径每步 model input 为 `[B,480+i]` 且不保存 cache；cached 路径依次为 `[B,480]`、`[B,1]`、`[B,1]`。rich cached result 逐步保存 `phase/input_shape/attention_mask_shape/cache_position/position_ids_shape/rope_deltas_shape/cache_before/cache_after/token_id/stop_reason`。
+
+[qwen2_5_vl.py](../labs/native_generation/qwen2_5_vl.py) 只适配 pinned Qwen2.5-VL：Prefill 把 `pixel_values/image_grid_thw/mm_token_type_ids` 与 `get_rope_index` 得到的三轴位置送入模型；之后的 Decode 只送 `[B,1]` 新 Token、完整 attention mask、`past_key_values`，并用 adapter 保存的 `rope_deltas` 构造 `[3,B,1]` position IDs。任一 Decode 视觉参数泄漏、非单 Token 输入或 cache 长度未按输入长度增长都会失败，不会静默产出 trace。
 
 cache 长度在“model forward 已返回、当前 logits 选出的 token 尚未参加下一次 forward”的边界读取：Prefill 选出 `y1` 时为 `480`，Decode 1 选出 `y2` 时为 `481`。因此固定五输出样例在 `y5` 已选择但未回填时为 `484`，与[公式表](formulas.md)的测量时点一致。
 
@@ -86,4 +88,4 @@ cache 长度在“model forward 已返回、当前 logits 选出的 token 尚未
 
 ## 运行后替换教学记录的规则
 
-真实 trace 必须把 `model_revision`、processor revision、原图尺寸、processor 后尺寸、`image_grid_thw`、dtype、device 和每个 snapshot 的 `source` 一并保存。只有同一条记录中的 shape 才能沿图中的边相连；若任一值不同，应复制一份实验记录并重算下游视觉 Token、融合长度、Q/K/V 与 KV 载荷，不得只替换表格中的单个数字。
+真实 trace 必须把 `model_revision`、processor revision、输入资产 identity/SHA-256、原图尺寸、processor 后尺寸、`image_grid_thw`、dtype、device、每步 cache/position 状态、最终 Token IDs/text/stop reason 和每个 snapshot 的 `source` 一并保存。只有同一条记录中的 shape 才能沿图中的边相连；若任一值不同，应复制一份实验记录并重算下游视觉 Token、融合长度、Q/K/V 与 KV 载荷，不得只替换表格中的单个数字。

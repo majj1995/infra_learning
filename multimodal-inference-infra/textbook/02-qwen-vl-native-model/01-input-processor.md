@@ -14,7 +14,7 @@
 
 ## 输入
 
-贯穿全书的固定请求来自 [canonical_request.py](../../labs/common/canonical_request.py)：一张几何图和确定性提示词。以下逐层手算沿用 [Teaching Shape Record](../../reference/tensor-shapes.md) 的 `N_text=96`、`grid=(1,32,48)`、`m=2`。它等价于处理后的空间尺寸 `448×672`（`32×14`、`48×14`），但**不是**本地 processor 实测结果；实际 trace 必须从 `image_grid_thw` 读取。
+贯穿全书的固定请求来自 [canonical_request.py](../../labs/common/canonical_request.py)：真实模型输入是 `480×288` PNG，request 同时保存仓库 identity、`image/png` 和内容 SHA-256。以下逐层手算沿用 [Teaching Shape Record](../../reference/tensor-shapes.md) 的 `N_text=96`、`grid=(1,32,48)`、`m=2`。它等价于处理后的空间尺寸 `448×672`（`32×14`、`48×14`），但**不是**本地 processor 实测结果；实际 trace 必须从 `image_grid_thw` 读取。
 
 固定 revision 的关键配置为：空间 patch `p=14`、时间 patch `p_t=2`、通道 `C=3`、merge `m=2`，special token 包括 `vision_start=151652`、`vision_end=151653`、`image=151655`。
 
@@ -109,6 +109,7 @@ flowchart LR
 ## 源码入口
 
 - 可执行 trace：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
+- 固定请求完整生成：[labs/native_generation/run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
 - 统一形状公式：[reference/tensor-shapes.md](../../reference/tensor-shapes.md)
 - 官方类与 revision 映射：[reference/source-registry.md](../../reference/source-registry.md)
 
@@ -119,9 +120,10 @@ flowchart LR
 ```bash
 cd multimodal-inference-infra
 .venv/bin/python -m labs.model_trace.trace_qwen_vl --help
+.venv/bin/python -m labs.native_generation.run_canonical_qwen --help
 ```
 
-真实环境运行时传入 raster 图片；固定 SVG 可先无损转成 PNG。trace 中的 `vision_grid_metadata` 才是实际输入的证据，不要把本章 `(1,32,48)` 手算值改写成实测。
+真实环境使用仓库内固定 PNG；generation trace 同时保存输入 identity/SHA-256、processor 实际 `image_grid_thw` 和所有 processor input shapes。`vision_grid_metadata`/`processor.image_grid_thw` 才是实际输入证据，不要把本章 `(1,32,48)` 手算值改写成实测。
 
 ## 常见误区
 

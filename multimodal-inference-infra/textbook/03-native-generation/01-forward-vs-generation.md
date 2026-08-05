@@ -14,17 +14,17 @@
 
 ## 输入
 
-本书复用固定请求：文本/控制位置 `96`、视觉位置 `384`，所以语言侧 `input_ids/attention_mask=[1,480]`，预算来自 [canonical_request.py](../../labs/common/canonical_request.py) 的 `max_new_tokens=32`。lab 接收已经处理好的张量、可调用模型、预算和 `eos_token_id`；processor/tokenizer 不在两个 loop 内。batch row 必须无 padding 或采用左 padding（`0…0,1…1` mask），确保 `logits[:,-1,:]` 对应有效 prompt token；右 padding 在第一次 forward 前被拒绝。
+本书复用固定请求；`96+384=480` 仍是 **Teaching Shape Record**，不是固定 PNG 的 processor 实测值。预算来自 [canonical_request.py](../../labs/common/canonical_request.py) 的 `max_new_tokens=32`。通用 loop 接收已经处理好的张量、可调用模型、预算和 `eos_token_id`；固定 [canonical runner](../../labs/native_generation/run_canonical_qwen.py) 才负责从 PNG 和 chat template 取得真实 processor 张量。batch row 必须无 padding或采用左 padding（`0…0,1…1` mask），确保 `logits[:,-1,:]` 对应有效 prompt token；右 padding在第一次 forward 前被拒绝。
 
 ## 计算过程
 
 一次 step 明确执行：构造 model input 与 `cache_position` → model forward → 取 `logits[:,-1,:]` → 选择 token → append token 与 mask → 记录位置/cache → append 后检查 EOS。naïve 路径每次把全部历史重送；cached 路径只在 Prefill 发送全部上下文，随后每次只发一个尚未写入 cache 的 token。
 
-模型层负责 logits 和（启用时）新 KV；[sampling.py](../../labs/native_generation/sampling.py) 负责选择策略；[generate.py](../../labs/native_generation/generate.py) 负责本地状态机。真正服务系统还需处理多请求生命周期、调度、流式协议和资源管理，本 lab 不冒充这些能力。
+模型层负责 logits 和（启用时）新 KV；[sampling.py](../../labs/native_generation/sampling.py) 负责选择策略；[generate.py](../../labs/native_generation/generate.py) 负责本地状态机。Qwen2.5-VL 的视觉 kwargs 与 MRoPE 状态由专用 adapter 管理，不写入通用 loop。真正服务系统还需处理多请求生命周期、调度、流式协议和资源管理，本 lab 不冒充这些能力。
 
 ## 输出
 
-两个 loop 返回增长后的 `[B,S+N]` token 张量与 `GenerationStep` 列表。每步记录 batch 第一行的 `token_id`、追加位置、被选择的 `[B,V]` logits shape、forward 后且本轮 token 回填前的 cache 长度，以及 lab 内“forward + 本地选择/更新”的耗时。
+兼容接口返回增长后的 `[B,S+N]` token 张量与 `GenerationStep` 列表；rich cached 接口额外返回每步 phase/input/mask/cache/position/MRoPE 形状、最终 generated IDs 和明确的 `eos|max_new_tokens` stop reason。canonical runner 再把生成 IDs 解码为最终文本，并连同输入资产 hash 与实际 processor grid 原子保存。
 
 该 `elapsed_ms` 没有请求到达、排队、网络 emit 或协议 done 事件，所以不是 [metrics.md](../../reference/metrics.md) 定义的 TTFT/ITL/TPOT/E2E。
 
@@ -48,15 +48,32 @@ flowchart LR
 
 图中 `F` 是模型边界，`P/A/S` 是 generation policy/本地编排；可点击节点直接落到 lab 函数。
 
+```mermaid
+flowchart LR
+    PNG[固定 PNG<br/>identity + SHA-256] --> PROC[固定 chat template + processor]
+    PROC --> GRID[实际 image_grid_thw<br/>与 processor tensors]
+    GRID --> PF[Qwen2.5-VL Prefill<br/>vision + MRoPE + KV]
+    PF --> DEC[单 Token Decode 循环<br/>past + mask + position]
+    DEC --> IDS[最终 generated Token IDs]
+    IDS --> TEXT[processor decode + stop reason]
+    TEXT --> JSON[generation JSON<br/>grid/hash/steps/IDs/text/stop]
+    click PROC "../../labs/native_generation/run_canonical_qwen.py#run_canonical_generation" "查看固定 processor 入口"
+    click PF "../../labs/native_generation/qwen2_5_vl.py#qwen25vlcachedadapter" "查看 Qwen2.5-VL adapter"
+    click DEC "../../labs/native_generation/generate.py#generate_cached_result" "查看 rich cached loop"
+```
+
+**图 3-1A　固定请求从 raster 到最终文本。** 单次 model forward 是 PF 或 DEC 中的一次调用；完整 generation 由外层状态机串联，不经过 vLLM。
+
 ## 源码入口
 
 - 两条 loop：[generate.py](../../labs/native_generation/generate.py)
 - token 选择：[sampling.py](../../labs/native_generation/sampling.py)
 - 固定请求：[canonical_request.py](../../labs/common/canonical_request.py)
+- 固定 Qwen2.5-VL 闭环：[run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py tests/test_sampling.py -v`。当前机器用 list-backed tensor 替身审计状态变化；装有兼容 CPU PyTorch 的环境应再运行同一公开 API 的真实 tensor 测试。
+状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py tests/test_qwen_canonical_generation.py tests/test_sampling.py -v`。deterministic fake Qwen model/processor 会在视觉参数泄漏、Decode 非单 Token、cache/MRoPE 不推进或 stop reason 缺失时失败；真实权重命令仍为 `Hardware Required`。
 
 ## 常见误区
 

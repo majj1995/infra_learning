@@ -1,6 +1,6 @@
 # 多模态推理 Infra 学习指南
 
-本项目用同一个图文请求贯穿“Qwen-VL 原生模型 → 不使用服务引擎的生成 → 从问题推导 vLLM → vLLM 完整架构 → CUDA/Ascend 后端 → 性能判断与排障”。模型结构、引擎机制和设备实现是三个独立边界：先看清模型每层输入输出，再理解引擎为并发、缓存和服务化解决什么问题，最后判断后端如何承载这些机制。
+本项目用同一个固定 PNG 图文请求贯穿“Qwen-VL 原生模型 → 不使用服务引擎的生成 → 从问题推导 vLLM → vLLM 完整架构 → CUDA/Ascend 后端 → 性能判断与排障”。模型结构、引擎机制和设备实现是三个独立边界：先看清模型每层输入输出，再理解引擎为并发、缓存和服务化解决什么问题，最后判断后端如何承载这些机制。原生路径既有单次 forward 的逐层 trace，也有从 raster、processor、Prefill 到多步 Decode 和最终文本的完整 cached generation trace。
 
 开始前请先看[版本基线](reference/version-baseline.md)、[固定请求与张量基线](reference/tensor-shapes.md)和[验证状态](#验证与证据)。每章遵守[内容契约](reference/content-contract.md)，版本敏感断言可在[来源登记表](reference/source-registry.md)回溯。
 
@@ -92,9 +92,10 @@ flowchart LR
 
 ## 实验入口
 
-- 固定请求与纯公式：[canonical_request.py](labs/common/canonical_request.py)、[shape_math.py](labs/common/shape_math.py)
+- 固定请求、可重建 raster 与纯公式：[canonical_request.py](labs/common/canonical_request.py)、[render_canonical_raster.py](tools/render_canonical_raster.py)、[shape_math.py](labs/common/shape_math.py)
 - 原生模型逐层追踪：[trace_qwen_vl.py](labs/model_trace/trace_qwen_vl.py)
-- 手写生成与采样：[generate.py](labs/native_generation/generate.py)、[sampling.py](labs/native_generation/sampling.py)
+- 固定 Qwen2.5-VL 完整生成：[run_canonical_qwen.py](labs/native_generation/run_canonical_qwen.py)、[qwen2_5_vl.py](labs/native_generation/qwen2_5_vl.py)
+- 通用教学生成与采样：[generate.py](labs/native_generation/generate.py)、[sampling.py](labs/native_generation/sampling.py)
 - 调度与 KV 机制模拟：[simulator.py](labs/scheduling_simulator/simulator.py)
 - CUDA/Ascend 安全环境探针：[probe.py](labs/backend_probe/probe.py)
 - 原始事件 schema 与指标聚合：[schema.py](labs/benchmark/schema.py)、[summarize.py](labs/benchmark/summarize.py)
@@ -107,13 +108,27 @@ flowchart LR
 | `Syntax/Logic Checked` | 已完成语法、静态、CPU 单元测试或小规模逻辑验证；不能外推为目标加速器结果。 |
 | `Hardware Required` | 必须在指定 GPU/NPU、软件兼容行和工作负载上验证；不得填入推测性能。 |
 
-第一版包含 **38 章、68 张 Mermaid 图、6 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`108 passed, 7 skipped`，文档契约验证 `38 chapters`；7 个 skip 均来自本环境未安装 PyTorch 的 sampling 可选测试。CUDA/NPU 路径未在此次验收中执行，仍按章节标为 `Hardware Required`。以上只证明仓库逻辑与文档结构。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
+第一版包含 **38 章、72 张教材 Mermaid 图、7 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`119 passed, 7 skipped`，文档契约验证 `38 chapters`；7 个 skip 均来自本环境未安装 PyTorch 的 sampling 可选测试。CUDA/NPU 与真实 Qwen 权重路径未在此次验收中执行，仍按章节标为 `Hardware Required`。以上只证明仓库逻辑与文档结构。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
 
-快速复核：
+本地复核环境要求 Python `3.11+` 与 `uv`。`uv.lock` 使用默认 PyPI registry；先从 lock 创建/同步环境，再始终使用该环境中的解释器：
 
 ```bash
-python -m pytest -q
-python tools/check_docs.py
+uv sync --frozen --group dev
+uv run --frozen python -m pytest -q
+uv run --frozen python tools/check_docs.py
+uv run --frozen python tools/render_canonical_raster.py \
+  --output assets/samples/canonical-vlm-scene.png --check
+```
+
+真实权重闭环为 **Hardware Required**。先在与目标设备兼容、已安装 PyTorch、Accelerate 与 Transformers `5.9.0` 的独立 `.qwen-venv` 中准备 pinned 权重，再执行；本仓库不会自动下载权重，也没有运行或伪造该命令的数值结果：
+
+```bash
+.qwen-venv/bin/python -m labs.native_generation.run_canonical_qwen \
+  --root . \
+  --model Qwen/Qwen2.5-VL-7B-Instruct \
+  --revision cc594898137f460bfe9f0759e9844b3ce807cfb5 \
+  --device auto \
+  --output canonical-generation.json
 ```
 
 发布性能结果前，必须同时填写[版本基线](reference/version-baseline.md)、[指标记录模板](reference/metrics.md)和对应的 `quality_rule_id`；没有目标硬件证据时保留 `Hardware Required`。

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from tools.check_docs import validate_repository
+from tools.check_docs import main, validate_repository
 
 
 def write_manifest(tmp_path: Path, entries: list[dict[str, object]]) -> None:
@@ -150,3 +150,44 @@ def test_required_diagram_type_is_reported(tmp_path: Path):
     assert validate_repository(tmp_path) == [
         "chapter.md: expected a Mermaid diagram of one of types flowchart, sequenceDiagram"
     ]
+
+
+def test_unlisted_relative_markdown_link_and_anchor_are_validated(tmp_path: Path):
+    (tmp_path / "chapter.md").write_text(
+        "[missing](missing.md) [bad anchor](target.md#absent)\n\n"
+        "```mermaid\nflowchart LR\n    A --> B\n```\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "target.md").write_text("# Present heading\n", encoding="utf-8")
+    write_manifest(tmp_path, [entry()])
+
+    assert validate_repository(tmp_path) == [
+        "chapter.md: local link target 'missing.md' is missing",
+        "chapter.md: anchor '#absent' is missing in 'target.md'",
+    ]
+
+
+def test_all_local_markdown_links_accept_existing_heading_anchor(tmp_path: Path):
+    (tmp_path / "chapter.md").write_text(
+        "[target](target.md#present-heading)\n\n"
+        "```mermaid\nflowchart LR\n    A --> B\n```\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "target.md").write_text("# Present heading\n", encoding="utf-8")
+    write_manifest(tmp_path, [entry()])
+
+    assert validate_repository(tmp_path) == []
+
+
+def test_cli_reports_success_and_failure_with_exit_codes(tmp_path: Path, capsys):
+    (tmp_path / "chapter.md").write_text(
+        "```mermaid\nflowchart LR\n    A --> B\n```\n", encoding="utf-8"
+    )
+    write_manifest(tmp_path, [entry()])
+
+    assert main(tmp_path) == 0
+    assert capsys.readouterr().out == "validated 1 chapters\n"
+
+    (tmp_path / "chapter.md").unlink()
+    assert main(tmp_path) == 1
+    assert capsys.readouterr().out == "chapter.md: file is missing\n"

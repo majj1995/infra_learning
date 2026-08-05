@@ -12,7 +12,7 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 
 ## 调用入口
 
-`generate_cached(model,input_ids,attention_mask,max_new_tokens,eos_token_id)` 固定 greedy，返回与 naïve 路径相同的 token 序列和同结构 trace。它是一个静态 batch 的教学 loop，不接收运行中到达的新请求。
+`generate_cached(model,input_ids,attention_mask,max_new_tokens,eos_token_id)` 保留原有教学接口；`generate_cached_result(...,adapter=...)` 返回 rich steps 与明确 stop reason。[run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py) 读取固定请求、调用 processor，并使用 [Qwen25VLCachedAdapter](../../labs/native_generation/qwen2_5_vl.py) 完成真实 Qwen2.5-VL kwargs 管理。三者都是单请求/静态 batch 本地 loop，不接收运行中到达的新请求。
 
 ## 关键对象
 
@@ -21,6 +21,8 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 - `mask`：即便 Decode 只送一个 token，也覆盖全部可见历史并每步增长。
 - `cache_start/cache_position`：Prefill 为 `0..S-1`；之后为当前未缓存 token 的单个绝对位置。
 - `cache`：model forward 返回的新状态，长度在下一 token 被选择前读取。
+- `Qwen25VLCachedAdapter`：只对 `model_type=qwen2_5_vl` 生效。Prefill 保留 `pixel_values/image_grid_thw/mm_token_type_ids` 并用 `get_rope_index` 取得三轴位置与 delta；Decode 删除全部视觉字段，以 delta 与单个 cache position 构造 `[3,B,1]`。
+- `CachedGenerationResult`：保留生成序列、generated IDs、逐步 rich trace 和 `eos|max_new_tokens`；不能用“循环自然退出”代替 stop reason。
 
 ## 执行时序
 
@@ -28,6 +30,8 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 2. 选择 `y1`，append token/mask，记录 `position=S,cache_length=S`；EOS 才在 append 后检查。
 3. Decode 1：`model_input=y1:[B,1]`、完整 mask `[B,S+1]`、旧 cache 长 `S`、position `[S]`；forward 后 cache 长 `S+1`，选择 `y2`。
 4. 重复直到所有 batch row 同轮 EOS 或预算耗尽。当前最小 lab 不单独冻结先结束的 row；异步 EOS 的生产 batch 需要 per-row finished mask，本例测试让各 row 同步结束。
+
+对固定 Qwen2.5-VL 请求，上述步骤还有两个强制不变量：视觉 processor kwargs 只出现在第 1 步；Decode 的 `position_ids` 由 adapter 保存的 Prefill `rope_deltas` 和当前 cache position 推进。实现不声称这些字段适用于未经测试的其他 Qwen 版本。
 
 ## 状态变化
 
@@ -41,7 +45,7 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 
 ## 输出与观测
 
-测试期望 cached 输入长度 `3,1,1`、完整 mask 长度 `3,4,5`、positions `[0,1,2],[3],[4]`、step cache 长度 `3,4,5`，并与 naïve 输出 token 完全一致。`elapsed_ms` 仍不是服务 TTFT/ITL：它没有队列、emit 和 done 边界。
+通用测试期望 cached 输入长度 `3,1,1`、完整 mask 长度 `3,4,5`、positions `[0,1,2],[3],[4]`、step cache 长度 `3,4,5`，并与 naïve 输出 token 完全一致。Qwen boundary 测试还要求 Prefill/Decode 的 position shape 为 `[3,1,4]→[3,1,1]`、Decode input `[1,1]`、视觉 key 集为空，并保存最终 IDs/text/stop reason。`elapsed_ms` 仍不是服务 TTFT/ITL：它没有队列、emit 和 done 边界。
 
 ## 图解
 
@@ -101,15 +105,39 @@ flowchart LR
 
 三图分别给出逐行 cached loop、Prefill/Decode 时序和静态 batch padding；节点链接到具体 lab 函数。
 
+```mermaid
+sequenceDiagram
+    participant R as canonical runner
+    participant A as Qwen25VLCachedAdapter
+    participant L as generate_cached_result
+    participant M as Qwen2.5-VL
+    R->>A: actual processor tensors
+    R->>L: IDs/mask + adapter + greedy budget
+    L->>A: prepare Prefill
+    A->>M: full IDs + vision/grid/type + 3D positions
+    M-->>L: logits + cache length S
+    L->>A: observe rope delta; choose y1
+    L->>A: prepare Decode y1
+    A->>M: y1[B,1] + full mask + past + position[3,B,1]
+    Note over A,M: no pixel/grid/type kwargs
+    M-->>L: logits + cache length S+1
+    L-->>R: IDs + per-step state + explicit stop reason
+```
+
+**图 3-8　Qwen2.5-VL 专用 Prefill/Decode kwargs。** adapter 是模型版本边界；cached loop 只负责阶段与状态守恒。
+
 ## 源码入口
 
 - cached loop：[generate.py](../../labs/native_generation/generate.py)
+- Qwen2.5-VL adapter：[qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py)
+- 固定请求 runner：[run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
 - 对照测试：[test_generation.py](../../tests/test_generation.py)
+- Qwen 边界测试：[test_qwen_canonical_generation.py](../../tests/test_qwen_canonical_generation.py)
 - 指标边界：[metrics.md](../../reference/metrics.md)
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py::test_cached_loop_prefills_full_prompt_then_sends_one_token tests/test_generation.py::test_naive_and_cached_paths_emit_identical_tokens_and_stop_at_eos tests/test_generation.py::test_left_padded_batch_keeps_last_prompt_column_valid_and_appends_contiguously -v`。真实 CPU Torch 路径仍待兼容环境补验。
+状态：`Syntax/Logic Checked`。运行 `.venv/bin/python -m pytest tests/test_generation.py tests/test_qwen_canonical_generation.py -v`。测试用 production adapter 加 deterministic fake model/processor 穿过真实状态机，不只断言 mock 调用；真实权重执行仍为 `Hardware Required`。
 
 ## 常见误区
 
@@ -118,6 +146,7 @@ flowchart LR
 - 选出 token 就把 cache 长度加一；cache 只随下一次 forward 增长。
 - 静态 batch 中一个 row EOS 就停止全批；停止策略必须明确是“全部结束”还是 per-row finished。
 - 把图中的左 padding 任意换成右 padding；本 loop 固定取最后位置 logits 并会拒绝右 padding。
+- 把 Qwen2.5-VL adapter 称为所有 Qwen 版本的通用 generation adapter；其他版本必须重新核验 processor、position 与 forward 契约。
 
 ## 参考资料
 

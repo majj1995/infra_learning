@@ -12,7 +12,7 @@
 
 ## 输入
 
-逻辑每层 K/V 各为 `[B,H_KV,S_cache,D_head]`。Qwen2.5-VL 固定教学配置取 `B=1,L=28,H_KV=4,D_head=128,b=2 byte`；Prefill 输入长度 `480`。cached loop 接收 model 返回的 `past_key_values`，优先用 `get_seq_length()` 观测长度，也兼容 legacy layer K/V 的 `shape[-2]`。
+逻辑每层 K/V 各为 `[B,H_KV,S_cache,D_head]`。Qwen2.5-VL 固定教学配置取 `B=1,L=28,H_KV=4,D_head=128,b=2 byte`；Prefill 教学长度 `480`。cached loop 接收 model 返回的 `past_key_values`，优先用 `get_seq_length()` 观测长度，也兼容 legacy layer K/V 的 `shape[-2]`；[Qwen2.5-VL adapter](../../labs/native_generation/qwen2_5_vl.py) 另保存 MRoPE `rope_deltas`，它不是 KV 内容。
 
 ## 计算过程
 
@@ -22,7 +22,7 @@
 
 ## 输出
 
-model forward 输出更新后的 cache 对象；generation loop 只保存引用和可审计长度。缓存实际 allocator 占用可能包含对齐、元数据和工作区，不能用本章连续张量载荷冒充；本 lab 也没有跨请求分配/回收策略。
+model forward 输出更新后的 cache 对象；generation loop 保存引用并验证 `cache_after=cache_before+model_input_length`，否则立即失败。rich step trace 同时保存 before/after，而不序列化完整 K/V。缓存实际 allocator 占用可能包含对齐、元数据和工作区，不能用本章连续张量载荷冒充；本 lab 也没有跨请求分配/回收策略。
 
 ## 图解
 
@@ -53,12 +53,13 @@ flowchart TB
 ## 源码入口
 
 - cache loop 与观测：[generate.py](../../labs/native_generation/generate.py)
+- Qwen2.5-VL cache/MRoPE adapter：[qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py)
 - 字节公式：[shape_math.py](../../labs/common/shape_math.py)
 - 固定形状：[tensor-shapes.md](../../reference/tensor-shapes.md)
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。fake cache 的 `get_seq_length()` 在 Prefill/Decode 后返回 `3,4,5`，测试同时核验下一步收到的 past 长度为 `3,4`。真实 Qwen cache shape/容量仍是 `Hardware Required`。
+状态：`Syntax/Logic Checked`。fake cache 的 `get_seq_length()` 在 Prefill/Decode 后返回 `3,4,5`；另一个故意不增长的 fake 会触发 `cache length did not advance`，证明 stale cache 不能生成成功 trace。真实 Qwen cache shape/容量仍是 `Hardware Required`。
 
 ## 常见误区
 

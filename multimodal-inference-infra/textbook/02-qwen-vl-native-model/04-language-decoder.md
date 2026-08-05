@@ -100,7 +100,7 @@ X_(l+1) = U_l + Down(SiLU(Gate(RMSNorm(U_l))) ⊙ Up(RMSNorm(U_l)))
 - **参数与计算量：** cache 不是参数。本例 prefill 后为 `1×28×2×4×480×128×2=27,525,120 byte=26.25 MiB`。这不含 allocator、页表、对齐、视觉中间值或 backend 工作区。
 - **输出与去向：** `past_key_values` 返回给下一次 native model forward。
 - **源码定位：** attention 中 `past_key_values.update` 与 `Qwen2_5_VLModelOutputWithPast`。
-- **可观测中间值：** **当前 CLI 未记录 cache 对象**；每层 cache shape、dtype、写入前后长度需要扩展 cache instrumentation，且测量时点必须注明“新 Token 是否已回填”。
+- **可观测中间值：** 单次 forward trace 不记录 cache 对象；完整 generation trace 逐步记录 cache 前后长度并强制 `after=before+model_input_length`。它仍不保存每层完整 K/V tensor；观察每层 shape/dtype 需要另加 cache instrumentation。
 
 ### 组件 H：final norm、`lm_head` 与 Token 选择边界
 
@@ -108,13 +108,13 @@ X_(l+1) = U_l + Down(SiLU(Gate(RMSNorm(U_l))) ⊙ Up(RMSNorm(U_l)))
 - **输入与形状：** final RMSNorm 输出的逻辑 hidden state 为 `[B,S,3584]`；LM head 权重 `[152064,3584]`。trace 传 `logits_to_keep=1`，所以实际进入 LM head 的切片为 `[B,1,3584]`。
 - **运算与公式：** `logits=X_final[:,slice_indices,:] W_vocab^T`；next-token greedy policy 在 forward 外计算 `token_id=argmax(logits[:,-1,:])`。
 - **参数与计算量：** untied LM head `3584×152064=544,997,376` 参数；若全位置算 logits，MAC 为 `BS×3584×152064`。源码的 `logits_to_keep` 可只投影必要位置，不能假定所有调用都物化 `[B,S,V]`。
-- **输出与去向：** 普通 forward 可输出 logits 与 cache；本 CLI 只物化最后位置 `[B,1,V]`，generation policy 再选择/采样 Token，tokenizer 才解码字符串。逻辑 `[B,S,V]` 只作为形状账本记录，不分配张量。
+- **输出与去向：** 普通 forward 可输出 logits 与 cache；单次 trace 只物化最后位置 `[B,1,V]`。完整 [generation runner](../../labs/native_generation/run_canonical_qwen.py) 则重复执行 greedy 选择、append、停止检查，最后由 processor 解码生成 Token IDs。逻辑 `[B,S,V]` 只作为形状账本记录，不分配张量。
 - **源码定位：** `Qwen2_5_VLForConditionalGeneration.forward` 的 `lm_head` 与 `logits_to_keep`。
 - **可观测中间值：** **当前 CLI**记录 logical full shape、实际 materialized `[B,1,V]`、末位置 `[B,V]` snapshot 和显式 `greedy_argmax`；final norm 输出与 LM-head 输入未单独 hook。这个 argmax 是 trace 工具行为，不冒充模型层。
 
 ## 输出
 
-一次普通 prefill forward 在 `logits_to_keep=0` 时可输出 `logits:[1,480,152064]` 和 28 层 K/V 状态；本 trace 明确传 `logits_to_keep=1`，实际只物化 `[1,1,152064]`。末位置切片为 `[1,152064]`，argmax ID 为 `[1]`。字符串仍不在模型张量输出中。
+一次普通 prefill forward 在 `logits_to_keep=0` 时可输出 `logits:[1,480,152064]` 和 28 层 K/V 状态；两个原生工具都明确传 `logits_to_keep=1`，实际只物化 `[1,1,152064]`。末位置切片为 `[1,152064]`，argmax ID 为 `[1]`。字符串不在模型张量输出中；只有外部 generation loop 累积最终 IDs 后才调用 processor decode。
 
 ## 图解
 
@@ -162,12 +162,13 @@ flowchart LR
 ## 源码入口
 
 - Trace CLI：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
+- 完整 generation runner：[labs/native_generation/run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
 - KV 统一公式：[reference/formulas.md](../../reference/formulas.md)
 - 来源与版本：[reference/source-registry.md](../../reference/source-registry.md)
 
 ## 实验
 
-状态：`Hardware Required`。无权重机器只运行 `--help` 与 CPU snapshot 测试；兼容环境再执行完整 forward。trace 的 next-token policy 固定为 `greedy_argmax`，不读取模型卡默认 sampling 参数。
+状态：`Hardware Required`。无权重机器运行两个 CLI 的 `--help`、CPU snapshot 与 deterministic fake model 边界测试；兼容环境再执行完整 forward/generation。两个工具的 next-token policy 都固定为 `greedy_argmax`，不读取模型卡默认 sampling 参数。
 
 ## 常见误区
 

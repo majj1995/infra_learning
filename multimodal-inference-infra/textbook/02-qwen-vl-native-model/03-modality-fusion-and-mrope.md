@@ -69,7 +69,7 @@ Q' = RoPE(Q, θ_selected) ; K' = RoPE(K, θ_selected)
 融合阶段的两个直接输出是：
 
 1. `inputs_embeds:[1,480,3584]`，文本/control 位置保留词嵌入，384 个 image token 位置被视觉向量替换；
-2. `position_ids:[3,1,480]` 与 `rope_deltas:[1,1]`，供 28 层 decoder 共享。
+2. `position_ids:[3,1,480]` 与 `rope_deltas:[1,1]`，供 28 层 decoder 共享；固定 Qwen2.5-VL adapter 保存这个 delta，Decode 时用单个绝对 cache position 构造新的 `[3,1,1]` 三轴位置。
 
 它们不会生成字符串，也不会选择 next token；那是 logits 之后的 generation policy。
 
@@ -117,9 +117,27 @@ sequenceDiagram
 
 **图 2-6　模态插入调用链。** `get_image_features` 和位置构造是两条独立支线：前者提供数值，后者提供坐标；二者在调用语言模型前同时就绪。
 
+```mermaid
+sequenceDiagram
+    participant A as Qwen25VLCachedAdapter
+    participant R as get_rope_index
+    participant M as Qwen2_5_VLForConditionalGeneration
+    A->>R: Prefill IDs + grid + type IDs + full mask
+    R-->>A: position_ids[3,B,S] + rope_deltas[B,1]
+    A->>M: Prefill + pixel_values/grid/type IDs + positions
+    M-->>A: logits + past_key_values length S
+    A->>A: keep rope_deltas; append selected y1 and mask
+    A->>M: Decode y1[B,1] + past + full mask + position[3,B,1]
+    Note over A,M: pixel/grid/type IDs are absent from Decode
+    M-->>A: logits + cache length S+1
+```
+
+**图 2-6A　Pinned Qwen2.5-VL 的 MRoPE 增量状态。** 视觉张量和网格只参与 Prefill；Decode 的三轴位置由 cache 的绝对位置与 Prefill 保存的 `rope_deltas` 构造。本图不外推到其他 Qwen 版本。
+
 ## 源码入口
 
 - 可执行观测：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
+- Qwen2.5-VL adapter：[labs/native_generation/qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py)
 - MRoPE/Token 通用公式：[reference/formulas.md](../../reference/formulas.md)
 - 版本化来源：[reference/source-registry.md](../../reference/source-registry.md)
 
@@ -137,7 +155,7 @@ image placeholder count == 384
 
 ```bash
 cd multimodal-inference-infra
-.venv/bin/python -m pytest tests/test_snapshot.py -v
+.venv/bin/python -m pytest tests/test_snapshot.py tests/test_qwen_canonical_generation.py -v
 ```
 
 ## 常见误区
@@ -146,6 +164,7 @@ cd multimodal-inference-infra
 - 将 384 个视觉特征附加到 480 长度之后；480 已经包含 384 个占位位置。
 - 把 `max(position)+1` 当 KV 长度；KV 按 Token 序列位置写入，本例仍是 480。
 - 认为 text 也有独立三维语义；文本三轴数值相等，等价于 1D 位置。
+- 把 Prefill 的 `pixel_values/image_grid_thw/mm_token_type_ids` 每步重送；固定 adapter 在 Decode 只复用 cache 与 MRoPE delta。
 
 ## 参考资料
 
