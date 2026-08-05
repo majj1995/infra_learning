@@ -49,7 +49,7 @@
 - **为什么存在：** Qwen3.5 官方定位为 native multimodal foundation model，并把文本 token mixer 改为三层 Gated DeltaNet 配一层 full attention 的 3:1 混合；Qwen3.6 官方定位优先稳定性与现实效用。
 - **输入与形状：** 两个固定 27B config 均声明 `Qwen3_5ForConditionalGeneration`、`model_type=qwen3_5`、`language_model_only=false`；vision `p=16,D_v=1152,depth=27,m=2,out=5120`，text `D=5120,L=64`，每第四层 full attention。
 - **运算与公式：** linear-attention 层用 `Qwen3_5GatedDeltaNet` 状态而非标准 KV-only attention；full-attention 层用 24 query/4 KV heads、`head_dim=256`。固定 27B 是 dense 模型；不能把首发 397B-A17B 的 sparse MoE 结构套到 27B。
-- **参数与计算量：** 线性层与 full-attention 层的状态/复杂度不同，Task 2 的“所有层统一 dense KV”公式不适用于全模型总缓存；必须按 `layer_types` 分项。两份 27B config 相同不证明所有 Qwen3.5/3.6 size 或未来 revision 相同。
+- **参数与计算量：** 线性层与 full-attention 层的状态/复杂度不同，[基础 KV 公式](../01-foundations/03-prefill-and-decode.md)中的“所有层统一 dense KV”假设不适用于全模型总缓存；必须按 `layer_types` 分项。两份 27B config 相同不证明所有 Qwen3.5/3.6 size 或未来 revision 相同。
 - **输出与去向：** 同一 Transformers conditional-generation class 输出 logits 与混合 cache；Qwen3.6 的 chat template/post-training 行为可能变化，但这不是已证实的模型图变化。
 - **源码定位：** Transformers `models/qwen3_5/modeling_qwen3_5.py::{Qwen3_5GatedDeltaNet,Qwen3_5Attention,Qwen3_5DecoderLayer,Qwen3_5ForConditionalGeneration}`。
 - **可观测中间值：** `layer_types`、linear state、full-attention KV、vision merger、fused sequence。需要新 tracer，不能把 Qwen2.5 的 layer hook 与 cache 解释原样复用。

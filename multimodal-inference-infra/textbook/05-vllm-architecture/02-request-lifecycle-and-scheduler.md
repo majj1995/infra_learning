@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-[Task 6 的 Continuous Batching](../04-from-problems-to-vllm/02-static-to-continuous-batching.md)指出 static cohort 会让后到请求等待；[Chunked Prefill](../04-from-problems-to-vllm/04-prefill-scheduling-and-prefix-reuse.md)又要求长 prompt 和 Decode 共享 iteration budget。vLLM V1 不维护两套 phase 队列，而是让每个请求用 `num_computed_tokens` 追赶 `num_tokens_with_spec + num_output_placeholders`（canonical 同步路径 placeholder 为 0）。同一张 `{request_id:num_tokens}` 表可表示 prompt chunk、Decode、spec token 或 async placeholder。
+[Continuous Batching 问题](../04-from-problems-to-vllm/02-static-to-continuous-batching.md)指出 static cohort 会让后到请求等待；[Chunked Prefill](../04-from-problems-to-vllm/04-prefill-scheduling-and-prefix-reuse.md)又要求长 prompt 和 Decode 共享 iteration budget。vLLM V1 不维护两套 phase 队列，而是让每个请求用 `num_computed_tokens` 追赶 `num_tokens_with_spec + num_output_placeholders`（canonical 同步路径 placeholder 为 0）。同一张 `{request_id:num_tokens}` 表可表示 prompt chunk、Decode、spec token 或 async placeholder。
 
 `WAITING/RUNNING/PREEMPTED` 是生命周期状态；Prefill/Decode 是由 token 进度推导的执行形态。本章锁定 vLLM `v0.18.0` / `bcf2be9`。后端前向含义是 scheduler 决定“算哪些 token”，设备 runner 决定“这些 shape 如何执行”；[GPU/NPU 路径](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)需分别验证。
 

@@ -107,7 +107,7 @@ flowchart LR
 | `Syntax/Logic Checked` | 已完成语法、静态、CPU 单元测试或小规模逻辑验证；不能外推为目标加速器结果。 |
 | `Hardware Required` | 必须在指定 GPU/NPU、软件兼容行和工作负载上验证；不得填入推测性能。 |
 
-第一版包含 **38 章、68 张 Mermaid 图、6 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`108 passed, 7 skipped`，文档契约验证 `38 chapters`；跳过项是没有 PyTorch/加速器条件的显式可选测试。以上只证明仓库逻辑与文档结构，所有 NVIDIA/Ascend 执行和性能结论仍按章节标为 `Hardware Required`。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
+第一版包含 **38 章、68 张 Mermaid 图、6 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`108 passed, 7 skipped`，文档契约验证 `38 chapters`；7 个 skip 均来自本环境未安装 PyTorch 的 sampling 可选测试。CUDA/NPU 路径未在此次验收中执行，仍按章节标为 `Hardware Required`。以上只证明仓库逻辑与文档结构。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
 
 快速复核：
 

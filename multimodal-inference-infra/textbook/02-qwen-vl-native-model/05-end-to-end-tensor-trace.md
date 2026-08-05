@@ -1,6 +1,6 @@
 # Qwen2.5-VL 端到端张量追踪：从 processor 到 next-token ID
 
-> **验证声明。** 本章的 `[1,32,48]` 等数值是与 Task 2 相同的 `Teaching Shape Record`，不是本机权重实测。本地已验证 CLI import/`--help`、snapshot 与 JSON schema；真实 Qwen2.5-VL forward 状态为 `Hardware Required`。工具只调用原生 Transformers，不经过 vLLM。
+> **验证声明。** 本章的 `[1,32,48]` 等数值来自全书统一的 [`Teaching Shape Record`](../../reference/tensor-shapes.md)，不是本机权重实测。本地已验证 CLI import/`--help`、snapshot 与 JSON schema；真实 Qwen2.5-VL forward 状态为 `Hardware Required`。工具只调用原生 Transformers，不经过 vLLM。
 
 ## 学习目标
 

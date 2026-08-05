@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-Task 5 静态 batch 在开始前确定成员，执行中到达的请求只能等整个 cohort 结束。长请求仍在 Decode 时，设备可能每步只处理很少 token，但短请求不能填入空位。问题不是 Transformer forward 算错，而是 batch 生命周期和请求生命周期被绑在一起。
+[原生生成基线](../03-native-generation/05-prefill-decode-and-batching.md)的静态 batch 在开始前确定成员，执行中到达的请求只能等整个 cohort 结束。长请求仍在 Decode 时，设备可能每步只处理很少 token，但短请求不能填入空位。问题不是 Transformer forward 算错，而是 batch 生命周期和请求生命周期被绑在一起。
 
 ## 调用入口
 
@@ -25,7 +25,7 @@ Task 5 静态 batch 在开始前确定成员，执行中到达的请求只能等
 
 | 推导项 | 本案例 |
 | --- | --- |
-| Baseline path | Task 5 `generate_cached` 的 batch 成员从调用开始到同步退出保持固定。 |
+| Baseline path | 原生 `generate_cached` 的 batch 成员从调用开始到同步退出保持固定。 |
 | Workload | `long=(arrival 0,prompt 8,business output 4)`；`short=(1,1,1)`；model-input budget `2`。 |
 | Metric | short 的 first-scheduled/done step、long 是否仍 active、每 step token 总量；真实实验映射 TTFT/E2E。 |
 | Root cause | cohort completion 是唯一 admission 边界，后到短请求看不到运行中 batch 的空闲槽位。 |

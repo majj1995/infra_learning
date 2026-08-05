@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-[Task 6 的服务需求](../04-from-problems-to-vllm/01-serving-requirements.md)已经说明：原生 generation loop 没有 arrival、admission、全局预算、回收和流式服务边界。V1 把 frontend 与 Engine Core 分成进程，再由 Executor 选择设备执行形式。但“有 Executor”不等于“必有独立 worker 进程”：在本章主线的 `DP=TP=PP=1` 且未显式设 backend 时，`ParallelConfig` 将 `distributed_executor_backend` 定为 `"uni"`。
+[服务需求](../04-from-problems-to-vllm/01-serving-requirements.md)已经说明：原生 generation loop 没有 arrival、admission、全局预算、回收和流式服务边界。V1 把 frontend 与 Engine Core 分成进程，再由 Executor 选择设备执行形式。但“有 Executor”不等于“必有独立 worker 进程”：在本章主线的 `DP=TP=PP=1` 且未显式设 backend 时，`ParallelConfig` 将 `distributed_executor_backend` 定为 `"uni"`。
 
 canonical request `R` 是 `POST /v1/chat/completions` 的单图 VLM 请求：`stream=true`、最多生成 `y1,y2,y3`，不启用 LoRA、spec decode 或外部 KV/encoder connector。令 decoder prompt 长度为 `P`、视觉 embedding 数为 `V`、KV block size 为 `B`。这些只是源码追踪符号，不是一次硬件测量。
 
@@ -53,7 +53,7 @@ FastAPI route `create_chat_completion()` 取出 `OpenAIServingChat`，后者 ren
 
 ## 输出与观测
 
-本章可观测边界是：frontend arrival/queue、core running/waiting/KV usage、runner forward、frontend first token/ITL/E2E。指标定义复用 [Task 3 指标规范](../../reference/metrics.md)。同一个 E2E 尖峰可能来自媒体处理、core 排队、设备执行或输出事件循环；进程图用于先归属，再做根因判断。
+本章可观测边界是：frontend arrival/queue、core running/waiting/KV usage、runner forward、frontend first token/ITL/E2E。指标定义复用[指标规范](../../reference/metrics.md)。同一个 E2E 尖峰可能来自媒体处理、core 排队、设备执行或输出事件循环；进程图用于先归属，再做根因判断。
 
 ## 图解
 

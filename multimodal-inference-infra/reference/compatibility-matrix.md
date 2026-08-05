@@ -1,6 +1,6 @@
 # CUDA / Ascend 兼容矩阵
 
-本表固定 Task 8 的分析口径，不是对任意生产环境的自动认证。版本来自 2026-08-05 访问的官方版本页；运行态必须用[后端探针](../labs/backend_probe/probe.py)和目标硬件实验复核。本次 CPU 环境的安全输出保存在 [`backend-environment.json`](backend-environment.json)：两类设备均未发现，因此保持 **Hardware Required**。
+本表固定 [GPU/NPU 后端篇](../textbook/06-gpu-and-ascend-backends/01-execution-stack-overview.md)的分析口径，不是对任意生产环境的自动认证。版本来自 2026-08-05 访问的官方版本页；运行态必须用[后端探针](../labs/backend_probe/probe.py)和目标硬件实验复核。本次 CPU 环境的安全输出保存在 [`backend-environment.json`](backend-environment.json)：两类设备均未发现，因此保持 **Hardware Required**。
 
 ## 软件行
 

@@ -18,7 +18,7 @@
 
 连续 dense 载荷为 `B×L×2×H_KV×S_cache×D_head×b`。Prefill forward 后 `S_cache=480`，载荷 `26.25 MiB`；它随后选择并 append `y1`，但 `y1` 尚未进入 cache。第一次 Decode 以 `y1` 和旧 cache 为输入，forward 后才有 `S_cache=481`，并从新 logits 选择 `y2`。
 
-沿 Task 3 的五 token 时间例：在 `y5` 已 emit、但从未回填的边界，cache 只含 prompt 与 `y1..y4`，所以 `S_cache=484`，不是 `485`。本 lab 的 `GenerationStep.cache_length` 正是在 forward 返回后读取，再 append 本轮新选择 token；append 不会偷偷增长 cache。
+沿[五 token 时序例](../01-foundations/03-prefill-and-decode.md)：在 `y5` 已 emit、但从未回填的边界，cache 只含 prompt 与 `y1..y4`，所以 `S_cache=484`，不是 `485`。本 lab 的 `GenerationStep.cache_length` 正是在 forward 返回后读取，再 append 本轮新选择 token；append 不会偷偷增长 cache。
 
 ## 输出
 

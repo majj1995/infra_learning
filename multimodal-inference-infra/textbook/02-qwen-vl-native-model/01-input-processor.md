@@ -14,7 +14,7 @@
 
 ## 输入
 
-贯穿全书的固定请求来自 [canonical_request.py](../../labs/common/canonical_request.py)：一张几何图和确定性提示词。以下逐层手算沿用 Task 2 的教学记录 `N_text=96`、`grid=(1,32,48)`、`m=2`。它等价于处理后的空间尺寸 `448×672`（`32×14`、`48×14`），但**不是**本地 processor 实测结果；实际 trace 必须从 `image_grid_thw` 读取。
+贯穿全书的固定请求来自 [canonical_request.py](../../labs/common/canonical_request.py)：一张几何图和确定性提示词。以下逐层手算沿用 [Teaching Shape Record](../../reference/tensor-shapes.md) 的 `N_text=96`、`grid=(1,32,48)`、`m=2`。它等价于处理后的空间尺寸 `448×672`（`32×14`、`48×14`），但**不是**本地 processor 实测结果；实际 trace 必须从 `image_grid_thw` 读取。
 
 固定 revision 的关键配置为：空间 patch `p=14`、时间 patch `p_t=2`、通道 `C=3`、merge `m=2`，special token 包括 `vision_start=151652`、`vision_end=151653`、`image=151655`。
 

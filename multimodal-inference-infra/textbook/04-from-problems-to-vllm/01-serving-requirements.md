@@ -2,7 +2,7 @@
 
 ## 学习目标
 
-- 把 Task 5 的单机 generation loop 转写成到达、排队、执行、完成四类服务事件。
+- 把[原生生成基线](../03-native-generation/05-prefill-decode-and-batching.md)的单机 generation loop 转写成到达、排队、执行、完成四类服务事件。
 - 复用既有 TTFT、ITL、TPOT、E2E、吞吐与 goodput 定义，不用“更快”替代指标。
 - 说明本篇为何只推导设计目标，不替代下一篇的完整 vLLM 架构。
 
@@ -42,7 +42,7 @@
 
 ```mermaid
 flowchart LR
-    B[Task 5 cached loop] --> W[加入 arrival workload]
+    B[原生 cached loop] --> W[加入 arrival workload]
     W --> O[观测 queue 与 token budget]
     O --> Q{哪条不变量失败}
     Q -->|新请求等整批| C[需要迭代级 admission]
@@ -66,7 +66,7 @@ flowchart LR
 
 - 纯调度模型：[simulator.py](../../labs/scheduling_simulator/simulator.py)
 - 不变量测试：[test_scheduler_simulator.py](../../tests/test_scheduler_simulator.py)
-- Task 5 baseline：[generate.py](../../labs/native_generation/generate.py)
+- 原生生成基线：[generate.py](../../labs/native_generation/generate.py)
 - 指标口径：[metrics.md](../../reference/metrics.md)
 
 ## 实验

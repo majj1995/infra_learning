@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-模型 forward 只给出 hidden states/logits；在线服务还要应用约束、采样、更新 Core 请求、增量解码，并满足 HTTP 流协议。[Task 6 的服务要求](../04-from-problems-to-vllm/01-serving-requirements.md)若不落到这些边界，就无法解释“GPU 已采样但客户端还没收到 token”或“输出 token 已生成但被 stop string 截断”。
+模型 forward 只给出 hidden states/logits；在线服务还要应用约束、采样、更新 Core 请求、增量解码，并满足 HTTP 流协议。[服务要求](../04-from-problems-to-vllm/01-serving-requirements.md)若不落到这些边界，就无法解释“GPU 已采样但客户端还没收到 token”或“输出 token 已生成但被 stop string 截断”。
 
 本章锁定 vLLM `v0.18.0`。canonical request `R` 生成 token ids `y1,y2,y3`，`stream=true`；假定 `y3` 触发长度或 EOS 完成。为了读源码，区分 device-side `SamplerOutput`、Core-side finish 与 frontend-side text delta，而不假设一个 token id 总对应一个可立即显示的 Unicode 字符串。
 
@@ -107,7 +107,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。运行[原生 sampling 实验](../../labs/native_generation/sampling.py)，固定 seed 比较 temperature/top-k/top-p，并把每步 sampled id 代入本章 `y1,y2,y3` 时序；再对照[Task 6 服务需求](../04-from-problems-to-vllm/01-serving-requirements.md)列出 sampler 完成到客户端可见之间的边界。该实验不实现 vLLM SSE、Core stop 或设备 sampler。
+状态：`Syntax/Logic Checked`。运行[原生 sampling 实验](../../labs/native_generation/sampling.py)，固定 seed 比较 temperature/top-k/top-p，并把每步 sampled id 代入本章 `y1,y2,y3` 时序；再对照[服务需求](../04-from-problems-to-vllm/01-serving-requirements.md)列出 sampler 完成到客户端可见之间的边界。该实验不实现 vLLM SSE、Core stop 或设备 sampler。
 
 ## 常见误区
 

@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-[Task 6 的连续内存问题](../04-from-problems-to-vllm/03-from-contiguous-to-paged-kv.md)来自不同长度请求对大块连续 KV 空间的浪费。vLLM 把请求的逻辑 token 序列切成固定大小 block，并允许逻辑相邻 block 映射到不相邻物理 block。这样 scheduler 可以按本轮新增 token 增配 slot，完成或抢占时归还引用。
+[连续内存问题](../04-from-problems-to-vllm/03-from-contiguous-to-paged-kv.md)来自不同长度请求对大块连续 KV 空间的浪费。vLLM 把请求的逻辑 token 序列切成固定大小 block，并允许逻辑相邻 block 映射到不相邻物理 block。这样 scheduler 可以按本轮新增 token 增配 slot，完成或抢占时归还引用。
 
 本章仍用第 1 章的单图请求 `R`：decoder prompt 长 `P`，生成 `y1,y2,y3`，block size 为 `B`。它先冷启动；随后用相同完整前缀提交 `R2`，用来观察 full-block prefix reuse。本章锁定默认 `GPUModelRunner`；`vllm/v1/worker/gpu/block_table.py::BlockTables` 只属于显式 V2 runner 分支，不画入主线。
 
@@ -108,7 +108,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。运行[调度模拟器](../../labs/scheduling_simulator/simulator.py)，对比短请求/长请求、不同 block capacity 下的等待与完成顺序；再回看[Task 6 prefix reuse](../04-from-problems-to-vllm/04-prefill-scheduling-and-prefix-reuse.md)，手算 `P=10,B=4` 时最多两个完整 prompt block 可直接复用。模拟器不实现真实 block hash、ref count 或设备 KV layout，这些结论不能冒充硬件测量。
+状态：`Syntax/Logic Checked`。运行[调度模拟器](../../labs/scheduling_simulator/simulator.py)，对比短请求/长请求、不同 block capacity 下的等待与完成顺序；再回看[prefix reuse](../04-from-problems-to-vllm/04-prefill-scheduling-and-prefix-reuse.md)，手算 `P=10,B=4` 时最多两个完整 prompt block 可直接复用。模拟器不实现真实 block hash、ref count 或设备 KV layout，这些结论不能冒充硬件测量。
 
 ## 常见误区
 

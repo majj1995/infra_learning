@@ -2,13 +2,13 @@
 
 ## 学习目标
 
-- 从 Task 5 的单请求 cache 载荷推导多请求 allocator 问题。
+- 从[原生 KV cache](../03-native-generation/04-kv-cache.md)的单请求载荷推导多请求 allocator 问题。
 - 区分逻辑 token 顺序、物理 KV block 与 attention kernel 的访问布局。
 - 说明 paged KV 减少哪些浪费、又不能消除哪些容量风险。
 
 ## 为什么存在
 
-Task 5 只持有一个 model 返回的 cache 对象，没有回答多请求如何共享有限设备内存。若每个请求预留一段 `max_model_len` 连续空间，短请求会留下大块未用容量；若每次增长都搬迁连续区，又引入复制和外部碎片。异步到达/完成令长度分布不断变化，这个问题会直接限制可并发 batch 数。
+[原生生成基线](../03-native-generation/05-prefill-decode-and-batching.md)只持有一个 model 返回的 cache 对象，没有回答多请求如何共享有限设备内存。若每个请求预留一段 `max_model_len` 连续空间，短请求会留下大块未用容量；若每次增长都搬迁连续区，又引入复制和外部碎片。异步到达/完成令长度分布不断变化，这个问题会直接限制可并发 batch 数。
 
 ## 调用入口
 
@@ -25,7 +25,7 @@ baseline 从 `generate_cached` 的 `past_key_values` 开始：逻辑上每次 De
 
 | 推导项 | 本案例 |
 | --- | --- |
-| Baseline path | Task 5 `generate_cached` 只保存逐请求动态 cache；没有跨请求 pool 或回收接口。 |
+| Baseline path | 原生 `generate_cached` 只保存逐请求动态 cache；没有跨请求 pool 或回收接口。 |
 | Workload | 并发请求最终长度高度离散，且完成顺序与到达顺序不同；对照“每请求预留 max length”与“按 block 逐需分配”。 |
 | Metric | 业务 KV bytes、allocator reserved bytes、可容纳并发数、内部/外部碎片、KV OOM；不得只报一个“显存利用率”。 |
 | Root cause | 连续预留把未知未来长度当已占用，连续增长又要求找到/搬迁更大区域。 |
@@ -47,7 +47,7 @@ baseline 从 `generate_cached` 的 `past_key_values` 开始：逻辑上每次 De
 
 ## 输出与观测
 
-输出不是新的模型 tensor 语义，而是“本 iteration 的逻辑 token 能找到物理 K/V”。需要同时记录 block pool 总量、free/used、每请求 block 数、共享引用和分配失败原因。Task 5 的连续张量公式仍表示业务载荷，不等于 allocator reserved bytes。
+输出不是新的模型 tensor 语义，而是“本 iteration 的逻辑 token 能找到物理 K/V”。需要同时记录 block pool 总量、free/used、每请求 block 数、共享引用和分配失败原因。[连续张量 KV 公式](../01-foundations/03-prefill-and-decode.md)仍表示业务载荷，不等于 allocator reserved bytes。
 
 ## 图解
 

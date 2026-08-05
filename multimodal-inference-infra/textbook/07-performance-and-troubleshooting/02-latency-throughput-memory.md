@@ -10,7 +10,7 @@
 
 高 TTFT 不等于 Prefill kernel 慢，高 TPOT 也不等于每次 Decode forward 都慢。排队、processor、调度、collective、detokenize 和网络缓冲都可能进入用户可见时间；请求间又能互相重叠，所以系统吞吐不能由单请求时长相加得到。内存同样不能只用参数量加 KV 公式解释：graph pool、workspace、媒体 embedding cache 与 allocator reserved 都可能决定 OOM 边界。
 
-本章的指标定义完全复用[Task 3 指标规范](../../reference/metrics.md)，不把 vLLM 内部阶段 histogram 改名为客户端 E2E。
+本章的指标定义完全复用[指标规范](../../reference/metrics.md)，不把 vLLM 内部阶段 histogram 改名为客户端 E2E。
 
 ## 输入
 

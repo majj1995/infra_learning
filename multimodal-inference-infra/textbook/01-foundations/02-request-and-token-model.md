@@ -19,7 +19,7 @@
 - 空间合并边长：`spatial_merge_size=2`；
 - 生成结果：`N_out=5 token`，不超过固定请求的 `max_new_tokens=32`。
 
-`N_text=96` 是用于手算的假设值，不是处理器实测，不宣称某个尚未锁定 revision 的 Qwen 处理器一定给出该数字。Task 4 的实际模型追踪必须重新记录处理器输出；视觉 Token 的演算则直接复用[通用形状 helper](../../labs/common/shape_math.py)。
+`N_text=96` 是用于手算的假设值，不是处理器实测，不宣称某个尚未锁定 revision 的 Qwen 处理器一定给出该数字。[实际模型追踪](../02-qwen-vl-native-model/05-end-to-end-tensor-trace.md)必须重新记录处理器输出；视觉 Token 的演算则直接复用[通用形状 helper](../../labs/common/shape_math.py)。
 
 ## 计算过程
 

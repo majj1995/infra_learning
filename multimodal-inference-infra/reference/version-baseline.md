@@ -23,9 +23,9 @@
 
 | 验收对象 | 环境/结果 | 状态边界 |
 | --- | --- | --- |
-| Python 单元测试 | Python `3.12.10`；`108 passed, 7 skipped` | `Verified` 仅表示 CPU/local 测试运行；skip 为可选 PyTorch/加速器路径 |
+| Python 单元测试 | Python `3.12.10`；`108 passed, 7 skipped` | `Verified` 仅表示 CPU/local 测试运行；7 个 skip 均因本环境未安装 PyTorch，来自 sampling 可选测试 |
 | 文档契约 | `python tools/check_docs.py`；`validated 38 chapters` | `Verified` 仅表示结构、图数、链接与状态字段通过 |
 | NVIDIA CUDA | 当前安全探针未发现设备 | `Hardware Required` |
 | Ascend NPU | 当前安全探针未发现设备 | `Hardware Required` |
 
-因此“测试通过”不能升级模型权重执行、CUDA kernel、ACLGraph、NCCL/HCCL 或性能数字的状态。每份外部实验报告仍需记录完整模型 revision、容器/image digest、驱动/固件、设备精确型号和 workload。
+此次验收没有执行 CUDA/NPU 路径；因此“测试通过”不能升级模型权重执行、CUDA kernel、ACLGraph、NCCL/HCCL 或性能数字的状态。每份外部实验报告仍需记录完整模型 revision、容器/image digest、驱动/固件、设备精确型号和 workload。

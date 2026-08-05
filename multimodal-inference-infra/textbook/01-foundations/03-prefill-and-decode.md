@@ -58,7 +58,7 @@ TPOT = (25 + 28 + 30 + 32) ms / 4 token
 
 KV Cache 使后续步骤复用历史 Token 的 K/V，而不重新计算全部历史。本例把缓存边界固定在 `t5`：第五个输出 Token 已由“输入第四个输出 Token”的 Decode forward 产生并发出，但它自己还没有回填模型。因此缓存含 480 个输入 Token 和前 4 个输出 Token，`sequence_length=480+4=484 token`。
 
-沿用 Task 2 helper 的小型演算参数：`num_layers=2 layer`、`num_kv_heads=4 head/layer`、`head_dim=8 element/head`、`bytes_per_element=2 byte/element`、`batch_size=1 sequence`：
+沿用[通用形状 helper](../../labs/common/shape_math.py)的小型演算参数：`num_layers=2 layer`、`num_kv_heads=4 head/layer`、`head_dim=8 element/head`、`bytes_per_element=2 byte/element`、`batch_size=1 sequence`：
 
 ```text
 KV bytes = 1 sequence × 2 layer × 2(K,V) × 4 head/layer

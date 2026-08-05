@@ -10,7 +10,7 @@
 
 单设备主线回答了“请求如何正确执行”，但大模型常需跨设备容纳权重、并行计算或复制服务实例。编译、graph replay 与量化又会改变设备执行形态。若把这些优化直接画进 scheduler，就会错误地认为它们改变请求状态机；若完全隔离，又无法解释 collective、graph capture 或量化 kernel 为什么影响 latency。
 
-本章仍锁定 vLLM `v0.18.0` / `bcf2be9`，延伸[Task 6 的分布式问题](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)。图中 CUDA compile/graph 仅是版本化示例，不代表 Ascend/CANN 等后端具有同一捕获边界；差异必须在[GPU/NPU 执行栈](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)验证。
+本章仍锁定 vLLM `v0.18.0` / `bcf2be9`，延伸[分布式问题](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)。图中 CUDA compile/graph 仅是版本化示例，不代表 Ascend/CANN 等后端具有同一捕获边界；差异必须在[GPU/NPU 执行栈](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)验证。
 
 ## 调用入口
 
@@ -124,7 +124,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Hardware Required`。[backend probe](../../labs/backend_probe/probe.py)只记录 NVIDIA/Ascend 设备可见性、已发现的框架/部分运行时版本、设备产品名、validation state 与脱敏 notes；它不探测 DP/TP/PP 拓扑、compile/graph mode 或 quantization capability。仍需用[Task 6 分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 列出应采集指标，并在目标设备分别验证 collective、compile、graph 与 quantization，不能从 probe 的 `available=true` 推导这些能力或性能。
+状态：`Hardware Required`。[backend probe](../../labs/backend_probe/probe.py)只记录 NVIDIA/Ascend 设备可见性、已发现的框架/部分运行时版本、设备产品名、validation state 与脱敏 notes；它不探测 DP/TP/PP 拓扑、compile/graph mode 或 quantization capability。仍需用[分布式问题表](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)为 TP/PP/DP 列出应采集指标，并在目标设备分别验证 collective、compile、graph 与 quantization，不能从 probe 的 `available=true` 推导这些能力或性能。
 
 ## 常见误区
 

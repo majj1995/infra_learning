@@ -10,7 +10,7 @@
 
 架构图只有能回答“哪里慢、哪里错、证据在哪”才有运行价值。同一个用户症状“没有输出”可能是 frontend media 处理、Core WAITING、KV 抢占、encoder cache 不一致、worker collective、sampler、detokenizer 或 SSE backpressure。必须用共同 request identity 和分层时间戳串联，而不是从一张 GPU utilization 图猜原因。
 
-本章把[Task 6 的 serving 目标](../04-from-problems-to-vllm/01-serving-requirements.md)闭环到 vLLM `v0.18.0` / `bcf2be9`。指标名称/公式采用[指标规范](../../reference/metrics.md)；平台采集点继续交给[GPU/NPU 执行栈](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)。
+本章把[serving 目标](../04-from-problems-to-vllm/01-serving-requirements.md)闭环到 vLLM `v0.18.0` / `bcf2be9`。指标名称/公式采用[指标规范](../../reference/metrics.md)；平台采集点继续交给[GPU/NPU 执行栈](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)。
 
 ## 调用入口
 
@@ -126,7 +126,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Syntax/Logic Checked`（trace/runbook）/ `Hardware Required`（真实故障与性能）。Task 9 将提供 [benchmark summarizer](../../labs/benchmark/summarize.py)，按[指标规范](../../reference/metrics.md)聚合 API、Core、Runner、SSE 证据；该脚本是分阶段依赖，本 Task 不创建占位实现。在无 supervisor/多进程环境时不声称验证真实故障恢复。
+状态：`Syntax/Logic Checked`（trace/runbook）/ `Hardware Required`（真实故障与性能）。当前的 [benchmark summarizer](../../labs/benchmark/summarize.py)可按[指标规范](../../reference/metrics.md)聚合 API、Core、Runner、SSE 证据。在无 supervisor/多进程环境时不声称验证真实故障恢复。
 
 ## 常见误区
 

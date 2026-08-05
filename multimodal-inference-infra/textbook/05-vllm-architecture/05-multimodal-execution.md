@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-多模态 serving 不只是“在文本前拼图像”。图像下载/解码与 processor、视觉 encoder、decoder token/KV 属于不同成本域。[Task 6 的多模态与分布式问题](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)给出动机；本章把它落到 vLLM `v0.18.0` / `bcf2be9` 的 P0/P1 缓存、wire payload 与 encoder 状态。所有权域不总是不同进程：canonical `uni` 中 Core、wrapper 和 runner 同在 `EngineCoreProc`。
+多模态 serving 不只是“在文本前拼图像”。图像下载/解码与 processor、视觉 encoder、decoder token/KV 属于不同成本域。[多模态与分布式问题](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)给出动机；本章把它落到 vLLM `v0.18.0` / `bcf2be9` 的 P0/P1 缓存、wire payload 与 encoder 状态。所有权域不总是不同进程：canonical `uni` 中 Core、wrapper 和 runner 同在 `EngineCoreProc`。
 
 继续使用单图请求 `R`：frontend 已得到媒体数据，模型 processor 将其变成视觉输入和 decoder placeholder。令视觉 embedding 占 `V` 个 decoder 位置。图中 CUDA runner 只是锁定版本的具体实现；[GPU/NPU 执行栈](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)会重新验证平台 encoder 与 cache 行为。
 
@@ -141,7 +141,7 @@ sequenceDiagram
 
 ## 实验
 
-状态：`Syntax/Logic Checked`（消息与所有权）/ `Hardware Required`（真实 encoder）。用[调度模拟器](../../labs/scheduling_simulator/simulator.py)把图像 encoder 成本抽象成 arrival 前成本与一次受限资源，比较同图重复请求的冷/热假设；再用[Task 6 多模态问题清单](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)逐项标注“processor hit、encoder hit、prefix KV hit”三者。模拟器没有 multimodal cache，不可宣称真实命中率。
+状态：`Syntax/Logic Checked`（消息与所有权）/ `Hardware Required`（真实 encoder）。用[调度模拟器](../../labs/scheduling_simulator/simulator.py)把图像 encoder 成本抽象成 arrival 前成本与一次受限资源，比较同图重复请求的冷/热假设；再用[多模态问题清单](../04-from-problems-to-vllm/05-multimodal-and-distributed-problems.md)逐项标注“processor hit、encoder hit、prefix KV hit”三者。模拟器没有 multimodal cache，不可宣称真实命中率。
 
 ## 常见误区
 

@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-Task 5 只对语言生成 loop 做调度抽象；真实 VLM 请求在语言 Prefill 前还有媒体解析、processor、vision/audio encoder 和融合。processor 产出的 `MultiModalKwargsItem` 在进程间传递，与 encoder 产出的 vision embeddings 是不同对象：前者命中可避免重复处理/IPC payload，后者命中才跳过 encoder compute。模型或 KV 放不进一张卡时又必须切分，但 tensor/pipeline parallel 会引入 collective 或 stage bubble。这些问题都不能靠“扩大 continuous batch”自动消失。
+[原生生成基线](../03-native-generation/05-prefill-decode-and-batching.md)只对语言生成 loop 做调度抽象；真实 VLM 请求在语言 Prefill 前还有媒体解析、processor、vision/audio encoder 和融合。processor 产出的 `MultiModalKwargsItem` 在进程间传递，与 encoder 产出的 vision embeddings 是不同对象：前者命中可避免重复处理/IPC payload，后者命中才跳过 encoder compute。模型或 KV 放不进一张卡时又必须切分，但 tensor/pipeline parallel 会引入 collective 或 stage bubble。这些问题都不能靠“扩大 continuous batch”自动消失。
 
 ## 输入
 
@@ -20,7 +20,7 @@ Task 5 只对语言生成 loop 做调度抽象；真实 VLM 请求在语言 Pref
 
 | 推导项 | 本案例 |
 | --- | --- |
-| Baseline path | 原生 VLM 每请求执行 processor→vision encoder→merge→language Prefill/Decode；Task 5 generation loop 不保存跨请求 encoder outputs，也只假设一个执行设备。 |
+| Baseline path | 原生 VLM 每请求执行 processor→vision encoder→merge→language Prefill/Decode；[原生 generation loop](../03-native-generation/05-prefill-decode-and-batching.md)不保存跨请求 encoder outputs，也只假设一个执行设备。 |
 | Workload | 复用：N 个请求复用同一媒体身份但问题不同，并固定一个可运行拓扑。容量：大模型/峰值 KV 单卡 OOM。性能：另一个模型在单卡与 TP×PP 拓扑都可运行。 |
 | Metric | processor cache hit/processor time/P0→P1 bytes；encoder cache hit/encoder runs/time/free slots/evictions；再分别报 TTFT/E2E、峰值内存、collective bytes/time、stage idle 与 goodput。 |
 | Root cause | processed kwargs 的跨进程复用、encoder tensor 的跨请求生命周期原本未区分；模型/激活/KV 切分后又产生新的通信依赖。 |

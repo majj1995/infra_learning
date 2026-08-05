@@ -25,7 +25,7 @@ Prefill 可并行处理多个 prompt token，单次工作量远大于每请求�
 
 | 推导项 | 本案例 |
 | --- | --- |
-| Baseline path | Task 5 在一次 cached loop 调用中完整 Prefill；静态 batch 不能把运行中 Decode 与后到长 Prefill 按服务预算协调。 |
+| Baseline path | [原生 cached loop](../03-native-generation/05-prefill-decode-and-batching.md)在一次调用中完整 Prefill；静态 batch 不能把运行中 Decode 与后到长 Prefill 按服务预算协调。 |
 | Workload | A 正在逐 token Decode；B 到达且有长 prompt；C 随后到达并与 B 共享长文档的完整 block 前缀。 |
 | Metric | A 的 ITL/P99、B/C 的 TTFT、每 iteration scheduled tokens、prefix hit tokens/blocks、recompute tokens 与 goodput。 |
 | Root cause | 不切分的 B 可占满设备；即使切分，C 的相同前缀仍会重复算 Prefill。 |

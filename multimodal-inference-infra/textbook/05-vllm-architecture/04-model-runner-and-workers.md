@@ -8,7 +8,7 @@
 
 ## 为什么存在
 
-Scheduler 只回答“本轮让哪些请求计算多少 token”；它不应持有设备 tensor，也不应直接调用 attention kernel。Executor/Worker/Model Runner 把全局计划翻译为 rank-local batch、block table、position、attention metadata 和模型调用，使[Task 6 的连续 batching](../04-from-problems-to-vllm/02-static-to-continuous-batching.md)真正落到设备。
+Scheduler 只回答“本轮让哪些请求计算多少 token”；它不应持有设备 tensor，也不应直接调用 attention kernel。Executor/Worker/Model Runner 把全局计划翻译为 rank-local batch、block table、position、attention metadata 和模型调用，使[连续 batching](../04-from-problems-to-vllm/02-static-to-continuous-batching.md)真正落到设备。
 
 本章的主线仍是 vLLM `v0.18.0` / `bcf2be9`。`DP=TP=PP=1` 且 backend 未显式设置时，`ParallelConfig` 选 `"uni"`；在该版本，`VLLM_USE_V2_MODEL_RUNNER` 默认 `False`，所以 CUDA 主线是 `vllm/v1/worker/gpu_model_runner.py::GPUModelRunner` 和旧 `worker/block_table.py`。V2 是显式 opt-in 分支。NPU runner 细节必须在[后端篇](../06-gpu-and-ascend-backends/01-execution-stack-overview.md)重新核对。
 
