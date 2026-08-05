@@ -72,6 +72,12 @@ BF16 下，若为全部 28 层保存连续 KV，纯载荷为：
 
 该结果正是通用 `kv_cache_bytes` 公式在 `batch_size=1`、`num_layers=28`、`num_kv_heads=4`、`sequence_length=480`、`head_dim=128`、`bytes_per_element=2` 下的实例化，不含 allocator、分页和对齐开销。
 
+## 原生生成的 shape 与 cache 时点
+
+[generate.py](../labs/native_generation/generate.py) 的两条 loop 都只从末位置 `logits[:, -1, :]` 得到 `[B,152064]` 决策张量，再返回 `[B]` token IDs，并把它 unsqueeze 为 `[B,1]` 追加。naïve 路径每步 model input 为 `[B,480+i]` 且不保存 cache；cached 路径依次为 `[B,480]`、`[B,1]`、`[B,1]`。
+
+cache 长度在“model forward 已返回、当前 logits 选出的 token 尚未参加下一次 forward”的边界读取：Prefill 选出 `y1` 时为 `480`，Decode 1 选出 `y2` 时为 `481`。因此固定五输出样例在 `y5` 已选择但未回填时为 `484`，与[公式表](formulas.md)的测量时点一致。
+
 ### 来源差异与禁止外推
 
 技术报告表格中的 7B 视觉 FFN 宽度 3456、词表 151646 与固定 checkpoint 配置中的 3420、152064 不一致。上表为可执行 trace 服务，故只采用 checkpoint 数值；报告数字不参与参数量或形状计算。Qwen3-VL、Qwen3.5 与 Qwen3.6 也不得套用这张 Qwen2.5-VL 表，版本边界见[来源登记表](source-registry.md)。

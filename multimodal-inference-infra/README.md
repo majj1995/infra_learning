@@ -35,26 +35,11 @@ flowchart LR
 | `Syntax/Logic Checked` | 已完成语法、静态或小规模逻辑验证。 |
 | `Hardware Required` | 必须在指定 GPU/NPU 环境验证；不得伪造硬件测量。 |
 
-## 构建积压
+## 构建进度
 
-骨架阶段的 `python tools/check_docs.py` 预期只报告以下 38 个计划教材章节缺失；该清单与 `chapter-manifest.json` 一一对应：
+`01 基础与测量`、`02 Qwen-VL 原生模型` 和 `03 原生生成` 已实现。`python tools/check_docs.py` 当前只应报告以下后续计划章节缺失；该清单与 `chapter-manifest.json` 一一对应：
 
 ```text
-textbook/01-foundations/01-system-layers.md: file is missing
-textbook/01-foundations/02-request-and-token-model.md: file is missing
-textbook/01-foundations/03-prefill-and-decode.md: file is missing
-textbook/01-foundations/04-performance-metrics.md: file is missing
-textbook/02-qwen-vl-native-model/01-input-processor.md: file is missing
-textbook/02-qwen-vl-native-model/02-vision-encoder.md: file is missing
-textbook/02-qwen-vl-native-model/03-modality-fusion-and-mrope.md: file is missing
-textbook/02-qwen-vl-native-model/04-language-decoder.md: file is missing
-textbook/02-qwen-vl-native-model/05-end-to-end-tensor-trace.md: file is missing
-textbook/02-qwen-vl-native-model/06-qwen-version-evolution.md: file is missing
-textbook/03-native-generation/01-forward-vs-generation.md: file is missing
-textbook/03-native-generation/02-naive-autoregressive-loop.md: file is missing
-textbook/03-native-generation/03-sampling.md: file is missing
-textbook/03-native-generation/04-kv-cache.md: file is missing
-textbook/03-native-generation/05-prefill-decode-and-batching.md: file is missing
 textbook/04-from-problems-to-vllm/01-serving-requirements.md: file is missing
 textbook/04-from-problems-to-vllm/02-static-to-continuous-batching.md: file is missing
 textbook/04-from-problems-to-vllm/03-from-contiguous-to-paged-kv.md: file is missing

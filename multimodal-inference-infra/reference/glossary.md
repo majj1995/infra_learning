@@ -7,6 +7,9 @@
 | 模型（model） | 以权重参数化的计算图；执行边界是输入张量/已有状态到 logits、新 KV 等张量状态 | 模型 ID/revision/dtype，无统一物理单位；一次 model forward | 把 tokenizer、sampling 或输出序列化算进 model forward | 模型 |
 | 输入语义契约（input semantics） | 与模型 revision 配套的 processor、tokenizer、template 和 special-token 规则；由引擎输入路径执行 | Token/媒体张量；原始请求到模型输入张量 | 当成模型 forward，或跨 revision 混用 | 模型契约、引擎输入路径 |
 | 生成策略（generation policy） | 对 logits 应用 greedy/sampling、停止条件和输出选择的请求级规则 | Token/step、概率或阈值；logits 到选中 Token/停止决定 | 说成模型计算图自动“生成字符串” | 引擎或独立 generation policy |
+| Logits | 语言模型头对每个候选词表 ID 输出的未归一化分数 | `[B,V]` 或 `[B,S,V]`；softmax 前 | 当成概率；对整个 batch 全局 argmax | 模型输出、生成策略输入 |
+| `cache_position` | 当前 model input 各位置在 KV 历史中的绝对位置索引 | `token position`；Prefill 常为 `0..S-1`，Decode 常为单值 | 与 attention mask shape 等同；选 token 后提前递增 cache | 模型调用契约、生成策略 |
+| Padding | 为组成规则 tensor batch 而补齐的非业务位置，由 mask 标明不可见/无效 | `position/batch`；有效长度到 batch 最大长度 | 计入业务输入 Token；忽略其张量/算子开销 | 输入路径、批处理、后端 |
 | 推理引擎（engine） | 接收请求并负责编排输入语义契约、调度、批处理、缓存、模型 forward、生成策略和输出处理的软件 | 请求、Token、ms；引擎入口到引擎输出 | 误指为单个 HTTP 进程 | 引擎 |
 | 设备后端（backend） | 将框架算子映射为某类设备运行时、内核、编译与通信实现的适配层 | kernel、byte、ms；算子派发到设备运行时 | 与硬件型号混为一谈 | 后端 |
 | 硬件（hardware） | 实际执行计算、存储和传输的 CPU、GPU/NPU、内存与互连 | device、byte、FLOP/s、byte/s、W | 用单个利用率概括所有资源 | 硬件 |
