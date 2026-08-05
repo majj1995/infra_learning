@@ -14,7 +14,7 @@
 
 ## 输入
 
-工作负载用 `RequestSpec(request_id,arrival_step,prompt_tokens,output_tokens)` 表示。`arrival_step` 是离散到达边界，两个 token 数是业务工作量。`token_budget` 是每 step 的全局上限，不是每请求上限。真实压测仍必须按[指标规范](../../reference/metrics.md)补齐时间、模型、版本、硬件、到达过程、终态和质量规则；step 不能冒充毫秒。
+工作负载用 `RequestSpec(request_id,arrival_step,prompt_tokens,output_tokens)` 表示。`arrival_step` 是离散到达边界，`output_tokens` 是业务输出长度。只要 `output_tokens>0`，Prefill model input 是全部 prompt tokens，并从末位置 logits 采样首个业务输出；之后仅有 `max(output_tokens-1,0)` 个已采样 token 需要作为 Decode model input。`token_budget` 约束 timeline 中的 model-input tokens，不是每请求配额，也不把采样输出再计一次。真实压测仍必须按[指标规范](../../reference/metrics.md)补齐时间、模型、版本、硬件、到达过程、终态和质量规则；step 不能冒充毫秒。
 
 ## 计算过程
 
@@ -23,7 +23,7 @@
 | 推导项 | 本案例 |
 | --- | --- |
 | Baseline path | `labs/native_generation/generate.py::generate_cached` 从函数调用开始，直到整批同步完成才返回；没有 arrival/admission 事件。 |
-| Workload | `long=(0,8,4)`，`short=(1,1,1)`，全局 `token_budget=2`。 |
+| Workload | `long=(0,8,4)` 表示 8 prompt/4 business output，`short=(1,1,1)` 表示 1 prompt/1 business output，全局 model-input `token_budget=2`。 |
 | Metric | 先观测每请求 first-scheduled step、done step、每 step token 总数；真实服务再映射到 TTFT/E2E/吞吐，定义完全复用指标规范。 |
 | Root cause | generation policy 只管理一批 tensor 的 token 状态，不拥有跨请求队列、预算和完成回收。 |
 | vLLM design objective | 在迭代边界根据已到请求和有限资源产生可执行 batch，并把调度与 model forward 解耦。 |
@@ -32,11 +32,11 @@
 | Trade-off | 更频繁地重组 batch 可降低等待，却增加调度、输入准备和动态 shape 成本。 |
 | Failure boundary | timeline 不执行模型、KV 分配、抢占、采样、流式发送或时钟计量，不能预测真实延迟与吞吐。 |
 | GPU/NPU consideration | 相同 admission 目标下，kernel launch、图捕获/编译和 host-device 同步成本不同，最优迭代粒度不能跨 GPU/NPU 直接搬运。 |
-| Comparison experiment | 对同一 JSON 工作负载分别运行 static/continuous，先检查预算、arrival 和 token 守恒，再在真实后端按同一指标身份比较 TTFT/E2E/goodput。 |
+| Comparison experiment | 对同一 JSON 工作负载分别运行 static/continuous，先检查预算、arrival 与 model-input work 守恒：每个有输出请求为 `prompt_tokens + output_tokens - 1`，零输出为 0；再在真实后端按同一指标身份比较 TTFT/E2E/goodput。 |
 
 ## 输出
 
-纯模拟器输出 `TimelineEvent(step,request_id,phase,scheduled_tokens)` JSON。它能回答“谁在第几步得到多少 Prefill/Decode token”，不能回答“这一 token 花了多少毫秒”。服务目标因此分成两层：逻辑层先满足不提前、不超预算、不丢/重 token、完成即移除；硬件层再以统一指标和真实事件时钟验收性能。
+纯模拟器输出 `TimelineEvent(step,request_id,phase,scheduled_tokens)` JSON。它能回答“谁在第几步处理多少 model-input token”，不能回答“采样/emit 了几个 token”或“这一 token 花了多少毫秒”。逻辑层先满足不提前、不超预算、不丢/重 model-input work、完成即移除；业务首输出是 Prefill 的结果，最终输出已采样但不再回填 KV。硬件层再以统一指标和真实事件时钟验收性能。
 
 ## 图解
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ## 实验
 
-状态：`Syntax/Logic Checked`。先运行 `.venv/bin/python -m pytest tests/test_scheduler_simulator.py -v`，再把同一请求数组输入两个 simulator。逻辑实验只比较 step 和 token；任何 GPU/NPU 延迟、吞吐或利用率结论均为 `Hardware Required`。
+状态：`Syntax/Logic Checked`。先运行 `.venv/bin/python -m pytest tests/test_scheduler_simulator.py -v`，再把同一请求数组输入两个 simulator。`output_tokens=1` 的请求只能出现 Prefill event，不能额外出现 Decode；逻辑实验只比较 step 和 model-input work。任何 GPU/NPU 延迟、吞吐或利用率结论均为 `Hardware Required`。
 
 ## 常见误区
 

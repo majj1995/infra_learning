@@ -113,16 +113,20 @@ def test_continuous_batch_admits_a_short_request_while_long_request_is_active():
     static_short_first = min(event.step for event in static if event.request_id == "short")
     static_long_last = max(event.step for event in static if event.request_id == "long")
 
-    assert continuous_short_first < continuous_long_last
-    assert static_short_first > static_long_last
+    assert continuous_short_first == 1 < continuous_long_last
+    assert static_short_first == 7 > static_long_last == 6
+    assert not any(
+        event.request_id == "short" and event.phase == "decode"
+        for event in continuous + static
+    )
 
 
 @pytest.mark.parametrize("simulate", SIMULATORS)
-def test_every_requested_token_executes_exactly_once(simulate):
-    """Dropping or repeating work must change the hand-derived phase totals."""
+def test_every_required_model_input_executes_exactly_once(simulate):
+    """Dropping or repeating model-input work must change the phase totals."""
     requests = [
         RequestSpec("a", arrival_step=0, prompt_tokens=3, output_tokens=2),
-        RequestSpec("b", arrival_step=2, prompt_tokens=0, output_tokens=3),
+        RequestSpec("b", arrival_step=2, prompt_tokens=1, output_tokens=3),
         RequestSpec("empty", arrival_step=3, prompt_tokens=0, output_tokens=0),
     ]
 
@@ -131,10 +135,33 @@ def test_every_requested_token_executes_exactly_once(simulate):
     assert totals == Counter(
         {
             ("a", "prefill"): 3,
-            ("a", "decode"): 2,
-            ("b", "decode"): 3,
+            ("a", "decode"): 1,
+            ("b", "prefill"): 1,
+            ("b", "decode"): 2,
         }
     )
+
+
+@pytest.mark.parametrize("simulate", SIMULATORS)
+def test_one_output_token_is_produced_by_prefill_without_a_decode_input(simulate):
+    """Counting the first business output as Decode would add one model forward."""
+    events = simulate(
+        [RequestSpec("one", arrival_step=0, prompt_tokens=2, output_tokens=1)],
+        token_budget=2,
+    )
+
+    assert events == [TimelineEvent(0, "one", "prefill", 2)]
+
+
+@pytest.mark.parametrize("simulate", SIMULATORS)
+def test_zero_output_budget_skips_prompt_forward(simulate):
+    """A request for no business output must not execute an unused Prefill."""
+    events = simulate(
+        [RequestSpec("zero", arrival_step=0, prompt_tokens=3, output_tokens=0)],
+        token_budget=2,
+    )
+
+    assert events == []
 
 
 def test_timeline_json_is_deterministic_and_machine_readable():
@@ -147,7 +174,6 @@ def test_timeline_json_is_deterministic_and_machine_readable():
 
     assert json.loads(payload) == [
         {"step": 0, "request_id": "r", "phase": "prefill", "scheduled_tokens": 2},
-        {"step": 1, "request_id": "r", "phase": "decode", "scheduled_tokens": 1},
     ]
     assert payload.endswith("\n")
 

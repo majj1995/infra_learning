@@ -18,6 +18,8 @@ from typing import Iterable, Sequence
 
 @dataclass(frozen=True)
 class RequestSpec:
+    """Business request sizes; output_tokens counts emitted output tokens."""
+
     request_id: str
     arrival_step: int
     prompt_tokens: int
@@ -41,7 +43,13 @@ class _RequestState:
 
     @classmethod
     def from_spec(cls, spec: RequestSpec, input_order: int) -> "_RequestState":
-        return cls(spec, input_order, spec.prompt_tokens, spec.output_tokens)
+        # A non-empty generation Prefill produces the first business output
+        # from its last-position logits. Each later output needs one Decode
+        # model input: the previously sampled token. The final sampled token is
+        # emitted but is not written back to KV after the request completes.
+        prompt_work = spec.prompt_tokens if spec.output_tokens > 0 else 0
+        decode_inputs = max(spec.output_tokens - 1, 0)
+        return cls(spec, input_order, prompt_work, decode_inputs)
 
     @property
     def is_complete(self) -> bool:
