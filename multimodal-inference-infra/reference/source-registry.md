@@ -4,7 +4,7 @@
 
 | 断言 | 官方 URL | 仓库 tag/commit | 访问日期 | 使用章节 |
 | --- | --- | --- | --- | --- |
-| vLLM 的 `LLMEngine` 覆盖输入处理、调度、模型执行与输出处理；worker 的 model runner 加载并运行模型 | [vLLM Architecture Overview](https://docs.vllm.ai/en/v0.18.0/design/arch_overview/) | `v0.18.0` | 2026-08-05 | `01-foundations/01-system-layers.md` |
+| vLLM 的 `LLMEngine` 覆盖输入处理、调度、模型执行与输出处理；model runner 持有的 model 对象是实际 `torch.nn.Module`，支持把 model forward 与引擎输入/输出策略分开 | [vLLM Architecture Overview](https://docs.vllm.ai/en/v0.18.0/design/arch_overview/) | `v0.18.0` | 2026-08-05 | `01-foundations/01-system-layers.md`、`03-prefill-and-decode.md` |
 | 加速器后端包装设备运行时 API 并向 PyTorch 暴露设备管理能力 | [PyTorch Device Management](https://docs.pytorch.org/docs/main/accelerator/device.html) | 待核验 | 2026-08-05 | `01-foundations/01-system-layers.md` |
 | Transformers tokenizer 接收单条或批量 sequence，返回含 `input_ids` 等字段的 `BatchEncoding`，padding 与 special token 由明确参数控制 | [Transformers Tokenizer](https://huggingface.co/docs/transformers/v5.0.0/main_classes/tokenizer) | `v5.0.0` | 2026-08-05 | `01-foundations/02-request-and-token-model.md` |
 | vLLM PagedAttention 的 KV 数据拆为 block，每个 block 对一个 head 保存固定 `BLOCK_SIZE` 个 Token 的元素 | [vLLM Paged Attention](https://docs.vllm.ai/en/v0.18.0/design/paged_attention/) | `v0.18.0` | 2026-08-05 | `01-foundations/02-request-and-token-model.md` |

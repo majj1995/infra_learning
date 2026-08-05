@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `t0^p` | 测量面 `p` 的请求起点；server 为前端收到，client 为客户端发送 | s 或 ms |
 | `t_i^p` | 同一测量面第 `i` 个输出 Token 事件；server 为前端发出，client 为客户端收到 | 与 `t0^p` 相同 |
+| `t_done^p` | 同一测量面按协议记录请求进入成功、失败、取消或超时终态的事件 | 与 `t0^p` 相同 |
 | `N_text` | 已包含约定控制/special token 的文本侧位置数 | token |
 | `N_visual` | 视觉处理器合并后的视觉位置数 | token |
 | `N_in` / `N_out` | 输入/输出 Token 数 | token/request |
@@ -47,14 +48,14 @@ M_KV = B × L × 2 × H_KV × S × D_head × b
 ## 单请求延迟
 
 ```text
-TTFT^p = t1^p - t0^p                                      [time/request]
+TTFT^p = t1^p - t0^p, N_out >= 1                         [time/request]
 ITL_i^p = t_i^p - t_(i-1)^p, i = 2..N_out                [time/interval]
 TPOT^p = (t_N_out^p - t1^p) / (N_out - 1), N_out >= 2    [time/token]
-E2E^p = t_N_out^p - t0^p                                  [time/request]
-E2E^p = TTFT^p + (N_out - 1) × TPOT^p               [time/request]
+last_token_latency^p = t_N_out^p - t0^p, N_out >= 1      [time/request]
+E2E^p = t_done^p - t0^p                                   [time/request]
 ```
 
-最后一个等式只在同一请求、同一测量面的 Token 事件时间戳和 `N_out≥2` 时成立。`N_out=1` 时 TPOT/ITL 未定义，不记为零。
+`E2E` 的终点始终是独立的 `t_done^p`，不能默认等于最后 Token。只有协议明确令 `t_done^p=t_N_out^p` 且 `N_out≥2` 时，才有特例 `E2E^p=TTFT^p+(N_out-1)×TPOT^p`；若同一协议下 `N_out=1`，则 `E2E^p=TTFT^p`。零输出请求没有 TTFT/ITL/TPOT（记为未定义而非 0）；失败请求若已 emit 足够 Token，Token 指标仍可按公式计算，但必须按失败终态分组。只要记录了 `t_done^p`，成功、失败、取消和超时请求的 E2E 都定义并分组聚合。
 
 ## 吞吐
 
@@ -107,26 +108,35 @@ U_active = active_time(resource, window) / T        [% or ratio]
 
 ## Goodput
 
-给定请求约束集合 `SLO`（例如 TTFT、TPOT、E2E 上限）、成功条件与质量门槛：
+Goodput 与吞吐共用同一完成事件窗口 `W=(w0,w1]`，而不是另造 offered/arrival cohort：
 
 ```text
-is_good(r) = success(r) AND quality_pass(r)
-             AND all(metric_j(r) satisfies SLO_j)
+R_done^p(W) = {r | t_done^p(r) in (w0,w1]}
 
-goodput = Σ_r 1[is_good(r)] / T                     [good request/s]
+is_good(r) = success(r) AND quality_pass(r)
+             AND all(defined(metric_j(r))
+                     AND metric_j(r) satisfies SLO_j
+                     for every metric j required by SLO)
+
+goodput^p(W) = Σ_(r in R_done^p(W)) 1[is_good(r)] / T
+                                                        [good request/s]
 ```
 
-若以合规输出 Token 为分子，名称必须写成 `good output token/s` 并给出对失败/超限请求 Token 的处理规则。没有约束集合的“goodput”不可复现。
+本书采用严格的未定义规则：SLO 要求的任一指标未定义，则该终态请求不算 good，并增加 `undefined_slo_count{metric}`。因此 `N_out=1` 的请求在 SLO 含 TPOT 时不算 good；`N_out=0` 时 TTFT/TPOT 均未定义。不得把这些请求从窗口集合静默删除。
+
+窗口开始前已在途、但在 `W` 内 done 的请求属于 `R_done`；窗口内到达但在 `w1` 后 done 的请求不属于当前窗口，只进入其实际完成的后续窗口。滚动完成窗口不向当前窗口 drain。有限压测在停止发压后继续记录独立的 drain 窗口，并分别报告，不把 drain 完成事件回填到先前窗口。还须报告 `|R_done|`、good 数、各终态数、`undefined_slo_count` 与 offered load。
+
+若以合规输出 Token 为分子，名称必须写成 `good output token/s` 并给出失败/超限请求 Token 的处理规则。没有完整 SLO、窗口与未定义策略的“goodput”不可复现。
 
 ## 固定演算记录
 
-本书统一使用 `N_text=96`、`grid=(1,32,48)`、`m=2`、`N_visual=384`、`N_in=480`、`N_out=5`，时间戳 `(0,120,145,173,203,235) ms`。由此：
+本书统一使用 `N_text=96`、`grid=(1,32,48)`、`m=2`、`N_visual=384`、`N_in=480`、`N_out=5`，时间戳 `(t0,t1,t2,t3,t4,t5)=(0,120,145,173,203,235) ms`。教学协议显式规定最终 Token emit 同时结束请求，即 `t_done=t5=235 ms`。由此：
 
 ```text
 TTFT = 120 ms/request
 ITL = [25, 28, 30, 32] ms
 TPOT = 28.75 ms/token
-E2E = 235 ms/request
+last_token_latency = E2E = 235 ms/request  # 仅因本例 t_done=t5
 output_throughput over (0,235 ms] = 21.2766 token/s
 ```
 

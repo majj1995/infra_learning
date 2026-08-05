@@ -19,13 +19,13 @@
 | 累计时间 | 120 ms | 145 ms | 173 ms | 203 ms | 235 ms |
 | Token 序号 | 1 | 2 | 3 | 4 | 5 |
 
-这些是可复算的教学时间戳，不是 GPU/NPU 实测成绩，状态为 `Syntax/Logic Checked`。
+这些是可复算的教学时间戳，不是 GPU/NPU 实测成绩，状态为 `Syntax/Logic Checked`。本例协议另规定 `t_done=t5=235 ms`；通用协议中的 done 可以晚于最后 Token emit。
 
 ## 计算过程
 
 ### Prefill
 
-Prefill 从尚未缓存的输入上下文计算隐藏状态与每层 K/V，并从最后位置的 logits 选择第一个输出 Token。本例把前端处理、可能的排队和 Prefill 都包含在“前端收到→前端发出”的服务端 `t0→t1` 边界中，因此：
+Prefill model forward 从尚未缓存的输入上下文计算隐藏状态与每层 K/V，并产生选择首 Token 所需的 logits；引擎的 generation policy 再执行本例的 greedy 选择。本例把输入处理、可能的排队、Prefill forward、Token 选择与 emit 都包含在“前端收到→前端发出”的服务端 `t0→t1` 边界中，因此：
 
 ```text
 TTFT = t1 - t0 = 120 ms - 0 ms = 120 ms/request
@@ -35,7 +35,7 @@ TTFT = t1 - t0 = 120 ms - 0 ms = 120 ms/request
 
 ### Decode
 
-第一次 Decode 以第一个输出 Token 和已有 KV 为状态，产生第二个输出 Token；之后逐步重复。第 `i` 个可观测间隔为：
+第一次 Decode forward 以第一个输出 Token 和已有 KV 为状态，产生第二个 Token 所需 logits 和新 KV；generation policy 选中 Token 后由前端 emit，之后逐步重复。相邻 emit 之间的服务级 ITL 可包含等待/调度、抢占、Decode forward、sampling/postprocess、序列化与 emit；它不是纯 model-forward 或设备 kernel 时长。第 `i` 个可观测间隔为：
 
 ```text
 ITL_2 = 145 ms - 120 ms = 25 ms
@@ -44,7 +44,7 @@ ITL_4 = 203 ms - 173 ms = 30 ms
 ITL_5 = 235 ms - 203 ms = 32 ms
 ```
 
-单请求 TPOT 是这四个 Decode 间隔的平均，而不是 `E2E/N_out`：
+单请求 TPOT 是这四个服务级 inter-token interval 的平均，而不是 `E2E/N_out`：
 
 ```text
 TPOT = (25 + 28 + 30 + 32) ms / 4 token
@@ -71,10 +71,10 @@ KV bytes = 1 sequence × 2 layer × 2(K,V) × 4 head/layer
 
 ## 输出
 
-本章执行模型的输出是两组可分离观测：
+模型 forward 的直接输出始终是 logits/KV 等张量状态；引擎在其外层形成两组可分离服务观测：
 
 - Prefill：处理/命中的输入 Token 数、Prefill 区间、首 Token 时间、建立的 KV 长度；
-- Decode：每个输出 Token 的完成时间、ITL 分布、请求 TPOT、每步新增/接受 Token 数与 KV 增长。
+- Decode：每个输出 Token 的 emit 时间、ITL 分布、请求 TPOT、每步新增/接受 Token 数与 KV 增长。
 
 这些观测应与[公式基线](../../reference/formulas.md)共享符号，不能由平均 E2E 反推丢失的尾延迟。
 
@@ -84,20 +84,21 @@ KV bytes = 1 sequence × 2 layer × 2(K,V) × 4 head/layer
 flowchart LR
     A[t0=0 ms<br/>request 到达]
     B[前端处理 / 排队]
-    C[Prefill<br/>处理 480 input token<br/>建立 KV]
-    D[t1=120 ms<br/>输出 token 1]
-    E[Decode step 1<br/>25 ms]
-    F[t2=145 ms<br/>输出 token 2]
-    G[Decode step 2<br/>28 ms]
-    H[t3=173 ms<br/>输出 token 3]
-    I[Decode step 3<br/>30 ms]
-    J[t4=203 ms<br/>输出 token 4]
-    K[Decode step 4<br/>32 ms]
-    L[t5=235 ms<br/>输出 token 5]
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J --> K --> L
+    C[Prefill forward<br/>480 input token → logits / KV]
+    S1[greedy 选择 / postprocess / emit]
+    D[t1=120 ms<br/>emit token 1]
+    I2[观测 ITL_2=25 ms<br/>等待/调度 → Decode forward<br/>→ greedy/postprocess → emit]
+    E[t2=145 ms<br/>emit token 2]
+    I3[观测 ITL_3=28 ms<br/>等待/调度 → Decode forward<br/>→ greedy/postprocess → emit]
+    F[t3=173 ms<br/>emit token 3]
+    I4[观测 ITL_4=30 ms<br/>等待/调度 → Decode forward<br/>→ greedy/postprocess → emit]
+    G[t4=203 ms<br/>emit token 4]
+    I5[观测 ITL_5=32 ms<br/>等待/调度 → Decode forward<br/>→ greedy/postprocess → emit]
+    H[t5=235 ms<br/>emit token 5]
+    A --> B --> C --> S1 --> D --> I2 --> E --> I3 --> F --> I4 --> G --> I5 --> H
 ```
 
-**图 1-3　Prefill/Decode 时间线。** 从左到右读取：请求先经历前端、排队和 Prefill，到 `t1` 才出现第一个 Token，这整段是本例 TTFT；之后四个 Decode step 分别连接相邻 Token，边长就是四个 ITL。TPOT 对四条 Decode 边取平均，不能把左侧 TTFT 混进去。
+**图 1-3　Prefill/Decode 与服务观测时间线。** 从左到右读取：请求先经历前端、排队、Prefill forward 和 greedy/postprocess/emit，到 `t1` 才出现首 Token，这整段是 TTFT。之后每个服务区间都从一次 emit 延伸到下一次 emit，内部可能依次经历等待/调度、Decode forward、generation policy/postprocess 与 emit；标注的 25/28/30/32 ms 是完整 ITL，不是 Decode forward 时长。TPOT 对四个 ITL 取平均。
 
 ## 源码入口
 
@@ -123,6 +124,7 @@ PY
 ## 常见误区
 
 - **TTFT 就是 Prefill kernel 时间。** 本例 TTFT 从前端到达起算，还含输入处理和排队；kernel-only 区间必须另命名。
+- **ITL 就是 Decode forward 时间。** ITL 以相邻 emit 为边界，除 forward 外还可含调度等待、sampling/postprocess 与输出路径；要归因必须另采内部事件。
 - **Decode 永远每步一个新 Token。** 标准自回归是这一基线，但 speculative decoding 等机制可让一步接受多个 Token；时间戳仍应按已声明测量面上的 Token 事件定义。
 - **TPOT 等于 E2E 除以输出 Token 数。** TPOT 排除 TTFT，分母是 `N_out-1`。
 - **缓存长度必然是输入加所有已返回 Token。** 最后返回 Token 是否已经作为下一步输入写入 KV 取决于测量时点，必须显式写明。
