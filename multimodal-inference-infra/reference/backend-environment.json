@@ -1,0 +1,22 @@
+{
+  "ascend": {
+    "available": false,
+    "device_names": [],
+    "framework_versions": {},
+    "kind": "ascend",
+    "notes": [
+      "torch_npu is not installed; Ascend discovery was skipped."
+    ],
+    "validation_state": "Hardware Required"
+  },
+  "nvidia": {
+    "available": false,
+    "device_names": [],
+    "framework_versions": {},
+    "kind": "nvidia",
+    "notes": [
+      "PyTorch is not installed; CUDA discovery was skipped."
+    ],
+    "validation_state": "Hardware Required"
+  }
+}
