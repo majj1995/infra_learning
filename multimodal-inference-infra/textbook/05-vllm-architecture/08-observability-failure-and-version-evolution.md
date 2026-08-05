@@ -14,7 +14,7 @@
 
 ## 调用入口
 
-观测从 API route 接收 request id/arrival 开始，经 `AsyncLLM` frontend state、ZMQ request、Core `Request`/scheduler iteration、Executor future/runner、`ModelRunnerOutput`、`EngineCoreOutput`、`OutputProcessor` 到 SSE write。canonical `uni` 的 wrapper/runner 在 `EngineCoreProc` 内；`world_size>1`/显式 `mp` 才增 worker rank 进程与 RPC 边界。正常和异常路径都必须沿同一 id 串联。
+观测从 API route 接收 request id/arrival 开始，经 `AsyncLLM` frontend state、ZMQ request、Core `Request`/scheduler iteration、Executor future/runner、`ModelRunnerOutput`、`EngineCoreOutput`、`OutputProcessor` 到 SSE write。canonical `uni` 的 wrapper/runner 在 `EngineCoreProc` 内。backend 未设且 `world_size_across_dp=TP×PP×DP>1` 时进默认分布式选择；只有最终选 `mp` 才增 `MultiprocExecutor` worker rank/RPC 边界，Ray/external/custom 有各自边界，TPU XLA SPMD 仍可选 `uni`。正常和异常路径都必须沿同一 id 串联。
 
 取消入口在 `AsyncLLM.generate()`：consumer 取消或生成器退出时触发 abort，把请求送到 Core 清理。Engine Core process failure 通过 client/IPC 影响 frontend。`uni` 中 forward failure 在 Core 进程的 executor call/future 上暴露；`mp` 中 worker/collective failure 先跨 RPC 返回 Core。具体重试策略属于部署层，不应假定 vLLM 会透明重放已部分流式返回的请求。
 
@@ -67,8 +67,16 @@ flowchart LR
         NW --> NC
         NC -->|ZMQ EngineCoreOutput| NA
     end
-    NC -.world size above 1 or explicit mp.-> MP[MultiprocExecutor]
+    NC -.backend unset and world size across DP above 1.-> SEL[default backend selector]
+    SEL -.final backend mp.-> MP[MultiprocExecutor]
+    SEL -.Ray conditions.-> RAY[RayDistributedExecutor]
+    SEL -.TPU XLA SPMD.-> NU
+    NC -.explicit backend bypasses selector.-> EXP[uni / mp / ray / external / custom]
+    EXP -.uni.-> NU
+    EXP -.mp.-> MP
+    EXP -.ray / external / custom.-> OTHER[backend-specific executor boundary]
     MP -.collective RPC.-> MWP[worker rank processes]
+    RAY -.Ray orchestration.-> MWP
     OE -.design history / RFC, not current ownership.-> NC
     click NC "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/docs/design/arch_overview.md" "v0.18.0 current architecture overview"
     click OA "https://github.com/vllm-project/vllm/issues/8779" "official V1 RFC history"

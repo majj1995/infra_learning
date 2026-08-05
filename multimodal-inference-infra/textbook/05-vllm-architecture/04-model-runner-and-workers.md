@@ -14,7 +14,9 @@ Scheduler 只回答“本轮让哪些请求计算多少 token”；它不应持�
 
 ## 调用入口
 
-`EngineCore.step()` 调用 `scheduler.schedule()` 得到 `SchedulerOutput`，再调 `model_executor.execute_model()`。canonical `UniProcExecutor._init_executor()` 在 `EngineCoreProc` 中直接创建 `WorkerWrapperBase(rpc_rank=0)`，再初始化 `GPUWorker` 与 model；`execute_model()`/`sample_tokens()` 是同进程方法调用。只有 `world_size>1` 或显式 `mp` 才由 `MultiprocExecutor` 向 worker rank 进程做 collective RPC。
+`EngineCore.step()` 调用 `scheduler.schedule()` 得到 `SchedulerOutput`，再调 `model_executor.execute_model()`。canonical `UniProcExecutor._init_executor()` 在 `EngineCoreProc` 中直接创建 `WorkerWrapperBase(rpc_rank=0)`，再初始化 `GPUWorker` 与 model；`execute_model()`/`sample_tokens()` 是同进程方法调用。
+
+backend 未设且 `world_size_across_dp=TP×PP×DP>1` 时先进选择器，因此纯 DP>1 也触发；初值 `mp` 可被 TPU XLA SPMD 改为 `uni`、被 Ray DP/placement-group 条件改为 `ray`，CUDA 多节点保持 `mp`。显式 backend 绕过默认选择。只在最终选中 `MultiprocExecutor` 时，才向 worker rank 进程 collective RPC；Ray/external/custom 各自定义分发边界。
 
 Runner 先 `_update_states()` 合并新增/续跑/完成请求，继而 `_prepare_inputs()` 与 `_preprocess()` 构造本轮输入，再执行 model forward 和 logits。默认路径把状态更新与 token sampling 分开：`execute_model()` 产生 hidden states，Engine Core 随后调用 executor `sample_tokens()`，由输出 rank 返回 `ModelRunnerOutput`。
 
@@ -22,9 +24,10 @@ Runner 先 `_update_states()` 合并新增/续跑/完成请求，继而 `_prepar
 
 | 对象 | 作用 | 关键状态 |
 | --- | --- | --- |
-| `Executor` | 选择 `uni` 直调或 `mp` rank 分发 | topology、backend、output rank |
+| `Executor` | 按最终 backend 选 `uni/mp/ray/external/custom` 实现 | topology、backend、output rank |
 | `UniProcExecutor` | Core 进程内调 `driver_worker` 对象 | 一个 `WorkerWrapperBase` |
-| `MultiprocExecutor` | 条件分支中向 worker 进程广播 | collective RPC、rank |
+| `MultiprocExecutor` | 最终 backend 为 `mp` 时向 worker 进程广播 | collective RPC、rank |
+| Ray/external/custom Executor | 默认条件或显式选择的其他实现 | backend-specific orchestration |
 | `WorkerWrapperBase` / `GPUWorker` | device/model 初始化、执行入口；`uni` 时不是独立进程 | device、rank、cache config |
 | `GPUModelRunner` | 持久 batch、输入准备、model forward、sampling | `InputBatch`、`MultiGroupBlockTable`、encoder cache |
 | `SchedulerOutput` | Core 发来的本轮差量计划 | new/cached/resumed request、scheduled tokens、block ids |
@@ -77,25 +80,32 @@ sequenceDiagram
     participant W as mp worker rank processes
     participant R as Model Runner/model
     C->>E: execute_model(SchedulerOutput)
-    alt canonical world size 1 backend uni
+    alt canonical world size across DP equals 1, backend unset selects uni
         E->>U: direct run_method(driver_worker)
         U->>R: GPUWorker.execute_model
         R-->>U: hidden states
         C->>E: sample_tokens(grammar_output)
         E->>U: direct sample_tokens
         U-->>E: ModelRunnerOutput
-    else world size above 1 or explicit mp
+    else final backend is mp, including default pure DP expansion
         E->>W: collective RPC to worker ranks
         W->>R: rank-local shard or stage execute
         R-->>W: intermediate or output-rank result
         C->>E: sample_tokens(grammar_output)
         E->>W: collective RPC, output rank returns
         W-->>E: ModelRunnerOutput
+    else TPU XLA SPMD or explicit backend selects uni
+        E->>U: direct run_method(driver_worker)
+        U->>R: backend-specific device execute and sample
+        R-->>U: ModelRunnerOutput
+    else final backend is ray / external / custom
+        E->>W: backend-specific distributed dispatch
+        W-->>E: backend-specific result
     end
     E-->>C: future resolves
 ```
 
-第一图直接依据锁定 [`gpu_model_runner.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/worker/gpu_model_runner.py) 对比 Prefill/Decode 路径；第二图依据 [`parallel.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/config/parallel.py)、[`abstract.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/abstract.py)、[`uniproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py) 与 [`multiproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py) 区分两个分支。
+第一图直接依据锁定 [`gpu_model_runner.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/worker/gpu_model_runner.py) 对比 Prefill/Decode 路径；第二图依据 [`parallel.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/config/parallel.py)、[`abstract.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/abstract.py)、[`uniproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py) 与 [`multiproc_executor.py`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py) 区分 `world_size_across_dp` 默认选择与最终 backend 实现。
 
 ## 源码入口
 
@@ -115,6 +125,7 @@ sequenceDiagram
 
 - Executor 就是 scheduler；Executor 执行计划，scheduler 决定计划。
 - `Executor.collective_rpc` 一定跨进程；`UniProcExecutor` 的实现是同进程 `run_method(driver_worker, ...)`。
+- `world_size=TP×PP` 为 1 就不会默认选分布式 Executor；纯 DP>1 会使 `world_size_across_dp` 大于 1。
 - Worker 里的 persistent batch 是权威请求状态；权威生命周期在 Engine Core。
 - Prefill 只做 KV、不采样；完成 prompt 的最后一段会产生第一个输出 token。
 - 每个输出 token 都需要一次新的 forward；最后一个 token由上一轮 forward 采样得出。

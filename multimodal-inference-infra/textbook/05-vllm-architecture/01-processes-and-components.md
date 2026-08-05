@@ -3,7 +3,7 @@
 ## 学习目标
 
 - 用 vLLM `v0.18.0` / `bcf2be9` 的实际进程边界解释一次在线请求，而不是背组件名。
-- 分清 canonical `DP=TP=PP=1` 的 `uni` 直调路径与 `world_size>1`/显式 `mp` 的 worker 进程路径。
+- 分清 canonical `DP=TP=PP=1` 的 `uni` 直调路径与 `world_size_across_dp=TP×PP×DP>1` 触发的默认分布式 backend 选择。
 - 固定后续七章共同追踪的 canonical request、版本分支与验证边界。
 
 ## 为什么存在
@@ -18,7 +18,9 @@ canonical request `R` 是 `POST /v1/chat/completions` 的单图 VLM 请求：`st
 
 FastAPI route `create_chat_completion()` 取出 `OpenAIServingChat`，后者 render chat、构造 sampling params，并调用 `AsyncLLM.generate()`。`AsyncLLM._add_request()` 同时登记 frontend `OutputProcessor` 状态并把 `EngineCoreRequest` 经 ZMQ 送入独立 `EngineCoreProc`。
 
-默认单 world-size 分支是 `EngineCoreProc` 内的 `EngineCore → UniProcExecutor → WorkerWrapperBase → GPUWorker → GPUModelRunner`；`UniProcExecutor._init_executor()` 在当前 Core 进程中直接实例化 wrapper，`collective_rpc()` 仅复用 Executor 接口名，实际是 `run_method(self.driver_worker, ...)` 的同进程调用。只有 `world_size>1` 或显式选择 `mp` 时，`MultiprocExecutor` 才建立 worker rank 进程并用 collective RPC 分发。
+默认 canonical 分支是 `EngineCoreProc` 内的 `EngineCore → UniProcExecutor → WorkerWrapperBase → GPUWorker → GPUModelRunner`；`UniProcExecutor._init_executor()` 在当前 Core 进程中直接实例化 wrapper，`collective_rpc()` 仅复用 Executor 接口名，实际是 `run_method(self.driver_worker, ...)` 的同进程调用。
+
+当 backend 未显式设置且 `world_size_across_dp>1` 时，`ParallelConfig` 就进入分布式 backend 选择；该值等于 `TP×PP×DP`，所以纯 `DP>1,TP=PP=1` 也会进入此分支，不能只看 `world_size=TP×PP`。选择初值为 `mp`；TPU + XLA SPMD 可改为 `uni`，`data_parallel_backend="ray"` 或 Ray placement group 可改为 `ray`，CUDA 多节点保持 `mp`。显式 `uni/mp/ray/external_launcher` 或自定义 Executor class 绕过这个默认选择，实际进程边界服从所选 backend。
 
 ## 关键对象
 
@@ -32,7 +34,7 @@ FastAPI route `create_chat_completion()` 取出 `OpenAIServingChat`，后者 ren
 | model / sampler | 与 Runner 同一设备执行域 | `torch.nn.Module`、权重、forward 与采样 | 不做 HTTP/SSE |
 | `EngineCoreOutput` / `RequestOutput` | Core / frontend | token ids、finish reason；随后是增量文本 | 不等于完整 HTTP response schema |
 
-部署容量上 API server 数为 `A`、Engine Core 数为 `DP`。但 worker **进程**数取决于 backend：canonical `uni` 是 0 个额外 worker 进程，设备由 Core 进程内的 `GPUWorker` 对象控制；`mp` 分支才有每个 `DP×PP×TP` rank 的 worker 进程。DP>1 还有 coordinator，但它是控制面，不代理请求数据。
+部署容量上 API server 数为 `A`、Engine Core 数为 `DP`。但 worker **进程**数取决于最终 backend：canonical `uni` 是 0 个额外 worker 进程，设备由 Core 进程内的 `GPUWorker` 对象控制；选中 `mp` 时才建 worker rank 进程，Ray/external/custom backend 各自定义调度边界。DP>1 还有 coordinator，但它是控制面，不代理请求数据。
 
 ## 执行时序
 
@@ -71,8 +73,16 @@ flowchart LR
     end
     EC -->|ZMQ EngineCoreOutput| API
     API -->|RequestOutput to SSE| C
-    CORE -.world size above 1 or explicit mp.-> MP[MultiprocExecutor]
+    CORE -.backend unset and world size across DP above 1.-> SEL[default distributed backend selection]
+    SEL -.default or CUDA multinode.-> MP[MultiprocExecutor]
+    SEL -.DP backend ray or Ray placement group.-> RAY[RayDistributedExecutor]
+    SEL -.TPU with XLA SPMD.-> UNI
+    CORE -.explicit backend bypasses default selector.-> EXP[uni / mp / ray / external / custom]
+    EXP -.uni.-> UNI
+    EXP -.mp.-> MP
+    EXP -.ray / external / custom.-> OTHER[backend-specific executor boundary]
     MP -.collective RPC.-> WP[worker rank processes<br/>GPUWorker + runner]
+    RAY -.Ray orchestration.-> WP
     click API "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/async_llm.py" "v0.18.0 AsyncLLM source"
     click CORE "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core.py" "v0.18.0 Engine Core source"
     click UNI "https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py" "v0.18.0 UniProcExecutor source"
@@ -103,7 +113,7 @@ sequenceDiagram
     A-->>C: finish chunk then DONE
 ```
 
-两图的直接依据是锁定提交的 [`ParallelConfig`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/config/parallel.py)、[`Executor.get_class`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/abstract.py)、[`UniProcExecutor`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py)、[`MultiprocExecutor`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py) 与 [`EngineCore`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core.py)。实线是 canonical 数据路径，点线是条件分支；统一登记在[来源表](../../reference/source-registry.md)。
+两图的直接依据是锁定提交的 [`ParallelConfig`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/config/parallel.py)、[`Executor.get_class`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/abstract.py)、[`UniProcExecutor`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/uniproc_executor.py)、[`MultiprocExecutor`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/executor/multiproc_executor.py) 与 [`EngineCore`](https://github.com/vllm-project/vllm/blob/bcf2be96120005e9aea171927f85055a6a5c0cf6/vllm/v1/engine/core.py)。实线是 canonical 数据路径，点线是 `world_size_across_dp` 默认选择或显式 backend 分支；统一登记在[来源表](../../reference/source-registry.md)。
 
 ## 源码入口
 
@@ -121,6 +131,7 @@ sequenceDiagram
 
 - V1 的 Core 与 Worker 永远是两个进程；canonical 默认是 Core 进程内的 `UniProcExecutor`。
 - `UniProcExecutor.collective_rpc` 这个方法名证明有 IPC；它在该分支直接调 `driver_worker` 对象。
+- 只有 `world_size=TP×PP>1` 才进默认分布式 backend 选择；判断实际是 `world_size_across_dp=TP×PP×DP>1`，纯 DP 扩展也触发。
 - `Request` 在所有组件中是同一对象；所有权状态靠 id 和差量数据对应。
 - “每设备一 worker”总览可以无条件套用；它要与 `uni`/`mp` 代码分支一起解读。
 - 文档出现 `GPUModelRunnerV2` 就应画入默认主线；v0.18.0 默认仍是旧 `GPUModelRunner`。
