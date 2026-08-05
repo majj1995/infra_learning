@@ -1,5 +1,7 @@
 # 多模态推理公式表
 
+本页公式与固定演算记录均为 `Syntax/Logic Checked`；其中的时间戳和吞吐是可复算教学数据，不是 GPU/NPU benchmark。硬件测量必须使用[指标规范](metrics.md)的事件 schema、环境字段与验证状态。
+
 ## 符号与事件
 
 | 符号 | 含义 | 单位 |
@@ -141,3 +143,14 @@ output_throughput over (0,235 ms] = 21.2766 token/s
 ```
 
 在 `t5` 已发出第五个 Token、但它尚未回填模型的真实边界，`B=1,L=2,H_KV=4,S=480+4=484,D_head=8,b=2`，`M_KV=123,904 byte=121.0 KiB`。
+
+## 图—公式—观测一致性索引
+
+| 公式边界 | 主图与章节 | 可执行/观测入口 | 不可外推 |
+| --- | --- | --- | --- |
+| `N_visual`、`N_in` | [图 1-2](../textbook/01-foundations/02-request-and-token-model.md)、[图 2-1/2-2](../textbook/02-qwen-vl-native-model/01-input-processor.md) | [shape_math.py](../labs/common/shape_math.py)、[模型 trace](../labs/model_trace/trace_qwen_vl.py) | 通用公式不决定某 revision 的 processor grid |
+| `M_KV` | [图 2-8](../textbook/02-qwen-vl-native-model/04-language-decoder.md)、[KV Cache 图](../textbook/03-native-generation/04-kv-cache.md) | [shape_math.py](../labs/common/shape_math.py)、cached loop 的 cache 长度 | dense tensor 载荷不等于 paged allocator 峰值 |
+| TTFT/ITL/TPOT/E2E | [图 1-3](../textbook/01-foundations/03-prefill-and-decode.md)、[图 1-4](../textbook/01-foundations/04-performance-metrics.md) | [benchmark schema/summarizer](../labs/benchmark/summarize.py) | 服务间隔不等于单个 Prefill/Decode kernel |
+| 吞吐、并发、Goodput | [图 7-1](../textbook/07-performance-and-troubleshooting/01-benchmark-methodology.md)、[图 7-2](../textbook/07-performance-and-troubleshooting/02-latency-throughput-memory.md) | [benchmark schema/summarizer](../labs/benchmark/summarize.py) | offered load、完成吞吐和 goodput 不可互换 |
+
+如果图中的 shape、时间边界或样本集合与本表不一致，以锁定 revision 的真实 trace 和原始事件为准，随后同时修正文、图、公式及来源映射；不得只改图注掩盖差异。

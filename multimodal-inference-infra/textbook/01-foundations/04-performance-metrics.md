@@ -128,7 +128,7 @@ PY
 
 ## 参考资料
 
-- [TensorRT-LLM Serving Benchmark Metrics](https://nvidia.github.io/TensorRT-LLM/commands/trtllm-serve/run-benchmark-with-trtllm-serve.html)：TTFT、TPOT、ITL、E2E 与吞吐定义。
+- [TensorRT-LLM 1.2.0 Serving Benchmark Metrics](https://nvidia.github.io/TensorRT-LLM/1.2.0/commands/trtllm-serve/run-benchmark-with-trtllm-serve.html)：TTFT、TPOT、ITL、E2E 与吞吐定义。
 - [vLLM v0.18.0 Production Metrics](https://docs.vllm.ai/en/v0.18.0/usage/metrics/)：请求、缓存与分阶段服务指标。
 - [MLPerf Inference Rules](https://github.com/mlcommons/inference_policies/blob/master/inference_rules.adoc)：测量系统、场景、延迟约束、质量与吞吐边界。
 - [NVIDIA Nsight Deep Learning Designer GPU Metrics](https://docs.nvidia.com/nsight-dl-designer/UserGuide/index.html#gpu-metrics-tensorrt-only)：SM、DRAM、PCIe 与 Tensor Active 的不同含义。

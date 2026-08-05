@@ -1,5 +1,7 @@
 # 推理性能指标采集规范
 
+本页定义采集与聚合契约，状态为 `Syntax/Logic Checked`；模板中的“待填写”不是测量值。只有在记录具体环境、工作负载和原始事件后，某次报告才可标为 `Verified`，当前 CUDA/Ascend 性能仍为 `Hardware Required`。
+
 ## 最小实验身份
 
 每份结果先记录：
@@ -64,3 +66,15 @@
 | SLO / goodput | 待填写约束、undefined counts、`R_done`/good；good request/s |
 
 公式见[多模态推理公式表](formulas.md)，术语见[术语表](glossary.md)，官方口径见[来源登记表](source-registry.md)。
+
+## 从指标进入排障
+
+| 首要异常 | 先确认的口径 | 下一入口 |
+| --- | --- | --- |
+| TTFT | 起点/首 emit 同一测量面，拆 queue、processor、Prefill、首 token postprocess | [TTFT 案例](../cases/ttft-high.md)与[事故 Runbook](../textbook/07-performance-and-troubleshooting/05-incident-runbook.md) |
+| TPOT/ITL | 请求等权 TPOT 与 interval 等权 ITL 分开，保留 scheduler wait 与 stream buffering | [TPOT 案例](../cases/tpot-high.md) |
+| OOM/KV | 失败时点、权重/KV/activation/workspace 分阶段账本，reserved 与 live 分开 | [KV/OOM 案例](../cases/kv-oom.md) |
+| GPU/NPU 结果差异 | 相同 revision、tokenized input、采样规则与质量规则，再比较首个不同张量边界 | [GPU/NPU 差异案例](../cases/gpu-npu-divergence.md) |
+| 吞吐下降但延迟不变 | offered load、完成窗口、错误/取消、并发时间积分与 Goodput 分母 | [Benchmark 方法](../textbook/07-performance-and-troubleshooting/01-benchmark-methodology.md) |
+
+定位时先保留本页定义的原始事件，再进入后端 profiler；汇总表不能替代 request timeline。

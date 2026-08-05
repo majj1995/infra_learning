@@ -2,6 +2,8 @@
 
 本指南的统一输入是 [canonical-vlm-scene.svg](../assets/samples/canonical-vlm-scene.svg) 与 [canonical_request.py](../labs/common/canonical_request.py) 定义的请求：识别三个彩色几何对象并逐字读取标签 `VLM-7`。请求使用贪心解码（不采样）、种子 `7` 和 `max_new_tokens=32`。
 
+源 SVG 固定为 `480×288`；下文 `448×672`、`grid=(1,32,48)` 是单独锁定的 **Teaching Shape Record**，用于贯穿公式和逐层图。二者不是一次真实 processor 调用的输入/输出对，禁止把教学网格标成 canonical SVG 的观测值。纯公式与表格为 `Syntax/Logic Checked`；权重加载后的实际 shape 为 `Hardware Required`。
+
 ## 视觉 Token 的纯计算
 
 若处理器给出的视觉网格为 `(grid_t, grid_h, grid_w)`，空间合并边长为 `spatial_merge_size`，则合并后的视觉 Token 数为：
@@ -20,7 +22,7 @@ flowchart LR
     D --> E[merged visual tokens]
 ```
 
-这个公式不宣称任何特定 Qwen 版本的处理器输出。实际的 `(grid_t, grid_h, grid_w)` 必须从所选模型修订版的处理器读取，并由 Task 4 记录。
+这个公式不宣称任何特定 Qwen 版本的处理器输出。实际的 `(grid_t, grid_h, grid_w)` 必须从所选模型修订版的处理器读取，并由 [trace_qwen_vl.py](../labs/model_trace/trace_qwen_vl.py) 记录。
 
 ## KV Cache 的纯内存计算
 
@@ -81,3 +83,7 @@ cache 长度在“model forward 已返回、当前 logits 选出的 token 尚未
 ### 来源差异与禁止外推
 
 技术报告表格中的 7B 视觉 FFN 宽度 3456、词表 151646 与固定 checkpoint 配置中的 3420、152064 不一致。上表为可执行 trace 服务，故只采用 checkpoint 数值；报告数字不参与参数量或形状计算。Qwen3-VL、Qwen3.5 与 Qwen3.6 也不得套用这张 Qwen2.5-VL 表，版本边界见[来源登记表](source-registry.md)。
+
+## 运行后替换教学记录的规则
+
+真实 trace 必须把 `model_revision`、processor revision、原图尺寸、processor 后尺寸、`image_grid_thw`、dtype、device 和每个 snapshot 的 `source` 一并保存。只有同一条记录中的 shape 才能沿图中的边相连；若任一值不同，应复制一份实验记录并重算下游视觉 Token、融合长度、Q/K/V 与 KV 载荷，不得只替换表格中的单个数字。

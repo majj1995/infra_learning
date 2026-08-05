@@ -105,9 +105,9 @@ flowchart LR
 
 ## 参考资料
 
-- [Qwen3-VL 官方仓库与发布记录](https://github.com/QwenLM/Qwen3-VL)
-- [Qwen3-VL 技术报告](https://arxiv.org/abs/2511.21631)
+- [Qwen3-VL 官方仓库固定提交](https://github.com/QwenLM/Qwen3-VL/tree/96588727e44c78b25ba03ea03b8e12f7e64fd0da)
+- [Qwen3-VL 技术报告 v1](https://arxiv.org/abs/2511.21631v1)
 - [Qwen3.5 官方发布：Towards Native Multimodal Agents](https://qwen.ai/blog?id=qwen3.5)
-- [Qwen3.6 官方仓库](https://github.com/QwenLM/Qwen3.6)
+- [Qwen3.6 官方仓库固定提交](https://github.com/QwenLM/Qwen3.6/tree/0886e34d2d6947e631b8338088a1293862243300)
 - [Transformers v5.9.0 Qwen3.5/3.6 文档](https://huggingface.co/docs/transformers/v5.9.0/model_doc/qwen3_5)
 - 完整 revision、访问日期与可陈述范围见[来源登记表](../../reference/source-registry.md)。

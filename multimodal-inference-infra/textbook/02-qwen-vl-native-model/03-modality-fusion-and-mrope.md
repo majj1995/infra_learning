@@ -151,5 +151,5 @@ cd multimodal-inference-infra
 
 - [Transformers v5.9.0 Qwen2.5-VL MRoPE 与融合源码](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_5_vl/modeling_qwen2_5_vl.py)
 - [Qwen2-VL 官方发布说明：MRoPE 动机](https://qwenlm.github.io/blog/qwen2-vl/)
-- [Qwen2.5-VL 技术报告：绝对时间编码与动态分辨率](https://arxiv.org/abs/2502.13923)
+- [Qwen2.5-VL 技术报告 v1：绝对时间编码与动态分辨率](https://arxiv.org/abs/2502.13923v1)
 - 断言级登记见[来源登记表](../../reference/source-registry.md)。

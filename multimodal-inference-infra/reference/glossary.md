@@ -23,6 +23,8 @@
 | 并发（concurrency） | 某时刻已到达但尚未完成的在途请求数 | `request`；注明是否含排队及采样窗口 | 与最大并发配置或 batch size 混用 | 负载、引擎 |
 | KV Cache | 保存历史位置每层 Key/Value 状态以供后续自回归步骤复用的缓存 | `byte`、`token`；注明层、头、dtype 与测量时点 | 把张量载荷当实际 allocator 占用 | 模型、引擎、后端 |
 | Cache block | 引擎按固定 Token 容量分配/映射 KV 数据的逻辑页块 | `block`、`token/block`；具体实现限定 | 忽略尾块碎片、页表和对齐 | 引擎、后端 |
+| Processor/IPC Cache | vLLM frontend/core 间复用已处理的多模态 kwargs 与 prompt updates 的缓存 | item/hash；原始媒体到模型输入之前 | 把命中等同于跳过视觉 encoder | 引擎输入路径 |
+| Encoder Cache | 按多模态 identity 复用视觉 encoder 输出的缓存；Core 管引用/容量，runner 持 tensor | item、byte；encoder 输出到模态融合之前 | 与 Processor/IPC Cache 或 KV Cache 混为一谈 | 引擎、模型调用边界、后端 |
 | Prefill | 对尚未缓存的输入上下文执行 model forward，建立 KV 并产生首 Token 所需 logits；Token 由生成策略选择 | `token`、`ms/request`；可为单步或 chunked | 直接等同 TTFT；说成 Prefill 自己选择 Token | 模型、引擎、后端 |
 | Decode | 复用已有状态执行后续 model forward 并扩展 KV；生成策略再从 logits 选择/接受 Token | `forward`、`token`、`ms`；首 Token 之后 | 把服务 ITL 当纯 Decode forward；假定每步只接受一个 Token | 模型、引擎、后端 |
 | TTFT | 同一测量面从请求起点到首个输出 Token 事件的时间；零输出请求未定义 | `ms/request`；服务端“收到→发出”或客户端“发送→收到” | 跨客户端/服务端时钟相减；零输出记 0 | 全栈 |
@@ -32,5 +34,7 @@
 | 吞吐（throughput） | 外部墙钟窗口内完成的请求或产生的 Token 数率 | `request/s` 或 `token/s` | 用内部时长之和作分母 | 全栈容量 |
 | 利用率（utilization） | 指定资源、指定设备、指定采样窗口的活跃或相对峰值比例 | `%`/`[0,1]`，必须带计数器名 | “GPU 利用率”不注明 SM/DRAM/Tensor/KV | 后端、硬件 |
 | Goodput | 完成事件窗口 `(w0,w1]` 内进入终态、且成功、质量通过、所有必需 SLO 指标已定义并合格的请求率 | `good request/s`；与吞吐同一测量面/窗口 | 改用 arrival/offered cohort；静默排除 TPOT 未定义的单 Token 请求 | 全栈与负载 |
+| 测量面（measurement plane） | 产生同一组起止事件与单调时钟的观测位置，例如 server emit 或 client receive | client/server；一个指标内不可混用 | 跨机器或跨面直接相减 | 指标、前端、网络 |
+| 验证状态（validation state） | 对一条命令、结果或结论的证据强度标记：`Verified`、`Syntax/Logic Checked`、`Hardware Required` | 每个环境与结论单独标注 | 把 CPU 测试通过外推为 GPU/NPU 实测 | 全栈与实验 |
 
 计算定义以[公式表](formulas.md)为准，采集与聚合字段以[指标规范](metrics.md)为准，Token 形状与 KV 张量载荷以[张量基线](tensor-shapes.md)为准。

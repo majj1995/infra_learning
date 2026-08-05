@@ -125,5 +125,5 @@ cd multimodal-inference-infra
 ## 参考资料
 
 - [Transformers v5.9.0 Qwen2.5-VL model source](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_5_vl/modeling_qwen2_5_vl.py)
-- [Qwen2.5-VL 技术报告：dynamic resolution 与 window attention](https://arxiv.org/abs/2502.13923)
+- [Qwen2.5-VL 技术报告 v1：dynamic resolution 与 window attention](https://arxiv.org/abs/2502.13923v1)
 - 所有断言与 revision 见[来源登记表](../../reference/source-registry.md)。

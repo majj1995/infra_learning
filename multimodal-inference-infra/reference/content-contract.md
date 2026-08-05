@@ -54,7 +54,7 @@
 
 `图解`至少要有 `min_mermaid` 个 Mermaid 围栏图，且其中至少一个图的首行类型属于 `required_diagram_types`。图示必须与公式、张量形状、源码标识和适用版本一致。
 
-`required_links` 存储相对项目根目录的真实实验或参考路径。章节必须用真正的 Markdown 相对链接指向该目标；例如 `textbook/01-foundations/01-system-layers.md` 链接来源表应写作 `[来源](../../reference/source-registry.md)`。普通文本、反引号代码和项目外 URL 不计为满足链接。链接目标必须在项目中存在。
+`required_links` 存储相对项目根目录的真实实验或参考路径。章节必须用真正的 Markdown 相对链接指向该目标；例如 `textbook/01-foundations/01-system-layers.md` 链接来源表应写作 `[来源](source-registry.md)`（从该章节实际写法看是 `../../reference/source-registry.md`）。普通文本、反引号代码和项目外 URL 不计为满足链接。链接目标必须在项目中存在。
 
 ## 清单字段
 

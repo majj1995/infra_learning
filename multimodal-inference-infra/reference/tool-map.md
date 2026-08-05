@@ -2,6 +2,8 @@
 
 先提出问题，再选择证据层。设备健康工具适合回答“设备是否可见/是否异常”，不能回答“哪个 operator 或 kernel 慢”；timeline 工具用于关联 CPU、runtime、stream、communication，kernel analyzer 才用于单个 kernel 的硬件指标。
 
+工具能力与来源已做 `Syntax/Logic Checked`；当前机器没有 CUDA/NPU trace，所有命令输出和性能解释仍是 `Hardware Required`。生产采集前先按[兼容矩阵](compatibility-matrix.md)锁定软件行。
+
 ## 问题到工具
 
 | 问题 | NVIDIA CUDA | Ascend CANN | 需要保留的证据 | 注意事项 |
@@ -28,6 +30,8 @@
 ```
 
 每步只增加一个变量，保留上一阶段结果作对照。性能记录至少写明软件兼容行、设备精确型号、模型 revision、输入/并发、warm-up、采样窗口和 profiler 开销。
+
+证据升级顺序是“请求事件 → 服务阶段 → runtime/stream → operator/kernel → 硬件计数器”。若在较高层已经发现长 queue、processor 空洞或错误重试，不应跳过该因果证据，直接用低层 utilization 给出结论。反之，健康工具显示设备可见也不能替代一次模型 forward、graph replay 或 collective 的验证。
 
 ## 安全采集规则
 

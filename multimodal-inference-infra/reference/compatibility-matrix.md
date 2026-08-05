@@ -45,6 +45,19 @@
 4. 多卡前独立验证 NCCL/HCCL collective 的 rank、dtype、count 与顺序。
 5. 保存设备 profiler trace、峰值内存、TTFT/ITL/吞吐；没有目标硬件证据的格子保持 **Hardware Required**。
 
+## 生产准入门
+
+按以下顺序逐门放行，任一门失败都停止做跨后端性能结论：
+
+1. **身份门**：取得 exact product/SOC、驱动/固件、容器 digest 与拓扑；“910C”营销/业务标签本身不通过。
+2. **兼容门**：整行选择上表软件组合，核对实际 wheel/build 依赖；不从默认线、升级线和 build-system 行混装。
+3. **功能门**：固定模型与 processor revision，单卡 eager 跑通 canonical request，记录首个不一致的 tensor/token 边界。
+4. **特性门**：分别验证量化、多模态、compile/graph 和 TP/PP/DP；一个特性通过不能代理另一特性。
+5. **容量门**：分阶段记录权重、KV、activation/workspace、graph buffer 和 allocator reserved/live。
+6. **性能门**：用同一 workload 与[指标规范](metrics.md)比较 TTFT、ITL/TPOT、吞吐、Goodput 和质量；GPU 参数只作为 Ascend 实验候选，不是结论。
+
+通过 1–4 只能说明兼容与功能，不能把状态写成性能 `Verified`；通过 5–6 且保留原始事件与 profiler 证据后，才可发布该精确环境的结果。
+
 ## 官方来源
 
 - [vLLM v0.18.0 GPU installation](https://docs.vllm.ai/en/v0.18.0/getting_started/installation/gpu/)

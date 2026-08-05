@@ -134,5 +134,5 @@ cd multimodal-inference-infra
 
 - [Qwen2.5-VL-7B-Instruct 固定模型仓库](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct/tree/cc594898137f460bfe9f0759e9844b3ce807cfb5)
 - [Transformers v5.9.0 Qwen2.5-VL processor](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_5_vl/processing_qwen2_5_vl.py)
-- [Qwen2.5-VL 技术报告](https://arxiv.org/abs/2502.13923)
+- [Qwen2.5-VL 技术报告 v1](https://arxiv.org/abs/2502.13923v1)
 - 访问日期与断言级映射见[来源登记表](../../reference/source-registry.md)。

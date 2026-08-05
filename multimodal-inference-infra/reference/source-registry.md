@@ -2,6 +2,14 @@
 
 所有可验证的技术断言都应登记在此表，并在使用章节中引用。只填写已经实际核验的来源；未知字段保持“待核验”，不得根据记忆补全。
 
+## 使用与审计规则
+
+- “使用章节”是 claim-to-source 映射，不是泛化书目；`A 至 B` 只覆盖同目录内含端点的连续章节。
+- 章节可以列补充阅读，但版本敏感结论必须至少命中本表一行；同一来源的不同 tag、commit 或文档版本视为不同证据。
+- 官方源码/配置证明实现事实，论文和发布说明证明设计意图，目标机器 trace 才证明运行事实；三者不能互相替代。
+- 本表已覆盖 38 个 manifest 章节；`source-registry.md` 链接由文档契约强制存在。来源核验状态为 `Syntax/Logic Checked`，不把任何来源阅读结果升级为 GPU/NPU `Verified`。
+- 为避免范围缩写在机器审计中产生歧义：`02-qwen-vl-native-model/04-language-decoder.md` 由下表 Qwen2.5 checkpoint 与 Transformers 原生实现两行覆盖；`06-gpu-and-ascend-backends/04-vllm-ascend-adaptation.md` 由 vLLM-Ascend plugin、worker/ACLGraph 与 profiling 三行覆盖。
+
 | 断言 | 官方 URL | 仓库 tag/commit | 访问日期 | 使用章节 |
 | --- | --- | --- | --- | --- |
 | vLLM 的 `LLMEngine` 覆盖输入处理、调度、模型执行与输出处理；model runner 持有的 model 对象是实际 `torch.nn.Module`，支持把 model forward 与引擎输入/输出策略分开 | [vLLM Architecture Overview](https://docs.vllm.ai/en/v0.18.0/design/arch_overview/) | `v0.18.0` | 2026-08-05 | `01-foundations/01-system-layers.md`、`03-prefill-and-decode.md` |
@@ -28,6 +36,7 @@
 | Qwen2.5-VL-7B-Instruct checkpoint 声明 `Qwen2_5_VLForConditionalGeneration`，视觉配置为 32 层、hidden size 1280、16 heads、patch size 14、temporal patch size 2、merge size 2、window size 112、全注意力块 `[7,15,23,31]`；语言配置为 28 层、hidden size 3584、28 query heads、4 KV heads、词表 152064 | [Qwen2.5-VL-7B-Instruct `config.json`](https://huggingface.co/Qwen/Qwen2.5-VL-7B-Instruct/blob/cc594898137f460bfe9f0759e9844b3ce807cfb5/config.json) | `cc594898137f460bfe9f0759e9844b3ce807cfb5` | 2026-08-05 | `02-qwen-vl-native-model/01-input-processor.md` 至 `05-end-to-end-tensor-trace.md`、`reference/tensor-shapes.md` |
 | Qwen2.5-VL 原生实现中的视觉 patch embedding、window/full attention 选择、patch merger、图像占位符替换、MRoPE、embedding、FP32 variance RMSNorm、`create_causal_mask` / `causal_mask_mapping`、GQA decoder 与 `logits_to_keep` 路径；processor 按 `image_grid_thw` 展开视觉占位符 | [Transformers Qwen2.5-VL model source](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_5_vl/modeling_qwen2_5_vl.py)、[masking utilities](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/masking_utils.py)、[processor source](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_5_vl/processing_qwen2_5_vl.py)、[image processor source](https://github.com/huggingface/transformers/blob/v5.9.0/src/transformers/models/qwen2_vl/image_processing_qwen2_vl.py) | `v5.9.0`（commit `0a2757d`） | 2026-08-05 | `02-qwen-vl-native-model/01-input-processor.md` 至 `05-end-to-end-tensor-trace.md` |
 | Qwen2.5-VL 使用原生动态分辨率 ViT、window attention、二维视觉 token 的 2×2 合并，以及用于视频的绝对时间编码 | [Qwen2.5-VL Technical Report](https://arxiv.org/abs/2502.13923v1) | arXiv `2502.13923v1`（2025-02-19） | 2026-08-05 | `02-qwen-vl-native-model/01-input-processor.md`、`02-vision-encoder.md`、`03-modality-fusion-and-mrope.md` |
+| Qwen2-VL 的 M-RoPE 将位置表示分解为 temporal、height、width 三部分；本教材只把它作为 Qwen2.5-VL 实现的设计背景，具体张量与 section 仍以锁定的 Transformers 源码为准 | [Qwen2-VL official release blog](https://qwenlm.github.io/blog/qwen2-vl/) | 2024-08-29 发布页 | 2026-08-05 | `02-qwen-vl-native-model/03-modality-fusion-and-mrope.md` |
 | Qwen2.5-VL 官方发布日期与 3B/7B/72B 产品范围 | [Qwen2.5-VL release blog](https://qwenlm.github.io/blog/qwen2.5-vl/) | 2025-01-28 发布页 | 2026-08-05 | `02-qwen-vl-native-model/06-qwen-version-evolution.md` |
 | Qwen3（2504）是文本 LLM 系列，包含 dense/MoE 与 thinking/non-thinking 模式；它不是 Qwen3-VL 的同义词 | [Qwen3 release blog](https://qwenlm.github.io/blog/qwen3/)、[Qwen3 Technical Report](https://arxiv.org/abs/2505.09388v1) | Qwen3 repo commit `7a2f61ffc7a20d47efcd2bf97f6f2bf52729042e`；arXiv `2505.09388v1` | 2026-08-05 | `02-qwen-vl-native-model/06-qwen-version-evolution.md` |
 | Qwen3-VL checkpoint 使用 16×16 patch、27 层视觉编码器、DeepStack 索引 `[8,16,24]`、36 层/hidden size 4096 的语言主干；报告描述 interleaved MRoPE 与文本时间戳对齐 | [Qwen3-VL-8B-Instruct `config.json`](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/blob/60595ebc30ec8e3b1d3b9e65d4943ca011c0006a/config.json)、[Qwen3-VL Technical Report](https://arxiv.org/abs/2511.21631v1) | checkpoint `60595ebc30ec8e3b1d3b9e65d4943ca011c0006a`；Qwen3-VL repo commit `96588727e44c78b25ba03ea03b8e12f7e64fd0da`；arXiv `2511.21631v1` | 2026-08-05 | `02-qwen-vl-native-model/06-qwen-version-evolution.md` |
