@@ -14,6 +14,7 @@ CANONICAL_MAX_NEW_TOKENS = 32
 DECODING_STRATEGY = "greedy"
 CANONICAL_IMAGE_IDENTITY = "assets/samples/canonical-vlm-scene.png"
 CANONICAL_IMAGE_MEDIA_TYPE = "image/png"
+CANONICAL_IMAGE_SHA256 = "3eef51223eac4baa61017ece05cb96ceae67c2d2d51493faa1a5de25c48b04e9"
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,10 @@ def load_canonical_request(root: Path) -> CanonicalRequest:
     """Build the canonical request from a repository root path."""
     image_path = root / CANONICAL_IMAGE_IDENTITY
     image_sha256 = hashlib.sha256(image_path.read_bytes()).hexdigest()
+    if image_sha256 != CANONICAL_IMAGE_SHA256:
+        raise ValueError(
+            "canonical raster SHA-256 mismatch: rebuild the pinned asset before use"
+        )
     return CanonicalRequest(
         image_path=image_path,
         image_identity=CANONICAL_IMAGE_IDENTITY,

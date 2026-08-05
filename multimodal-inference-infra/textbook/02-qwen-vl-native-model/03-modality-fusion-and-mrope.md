@@ -43,7 +43,7 @@ image(t,h,w): pos[:,j] = (s0+t, s0+h, s0+w)
 
   图片段结束后，下一段起点按 `max(H_g,W_g)/m` 前进，而不是按 `N_visual` 前进；`rope_delta=max(position_ids)+1-S` 保存坐标长度与 Token 长度的差。
 - **参数与计算量：** position ID 无参数，构造成本 `O(S)`；它改变 attention 中 Q/K 的相位，不改变 V，也不改变 KV 条目数。
-- **输出与去向：** `position_ids` 送入 `Qwen2_5_VLRotaryEmbedding`；`rope_deltas:[B,1]` 供后续增量 Decode 延续位置。
+- **输出与去向：** `position_ids` 送入 `Qwen2_5_VLRotaryEmbedding`；单次 forward 同时返回 `rope_deltas:[B,1]`，其跨步使用属于 [Part 3](../03-native-generation/05-prefill-decode-and-batching.md)。
 - **源码定位：** `Qwen2_5_VLModel.get_rope_index`、`get_vision_position_ids`、`compute_3d_position_ids`。
 - **可观测中间值：** 三轴 position IDs、每段起止、`rope_deltas`。当前 CLI 记录融合边界；调试坐标错位时应临时 snapshot 这两个值。
 
@@ -69,7 +69,7 @@ Q' = RoPE(Q, θ_selected) ; K' = RoPE(K, θ_selected)
 融合阶段的两个直接输出是：
 
 1. `inputs_embeds:[1,480,3584]`，文本/control 位置保留词嵌入，384 个 image token 位置被视觉向量替换；
-2. `position_ids:[3,1,480]` 与 `rope_deltas:[1,1]`，供 28 层 decoder 共享；固定 Qwen2.5-VL adapter 保存这个 delta，Decode 时用单个绝对 cache position 构造新的 `[3,1,1]` 三轴位置。
+2. `position_ids:[3,1,480]` 与 `rope_deltas:[1,1]`，供 28 层 decoder 共享并作为本次 forward 的位置证据；后续 Decode 如何延续 delta 由 Part 3 定义。
 
 它们不会生成字符串，也不会选择 next token；那是 logits 之后的 generation policy。
 
@@ -117,27 +117,10 @@ sequenceDiagram
 
 **图 2-6　模态插入调用链。** `get_image_features` 和位置构造是两条独立支线：前者提供数值，后者提供坐标；二者在调用语言模型前同时就绪。
 
-```mermaid
-sequenceDiagram
-    participant A as Qwen25VLCachedAdapter
-    participant R as get_rope_index
-    participant M as Qwen2_5_VLForConditionalGeneration
-    A->>R: Prefill IDs + grid + type IDs + full mask
-    R-->>A: position_ids[3,B,S] + rope_deltas[B,1]
-    A->>M: Prefill + pixel_values/grid/type IDs + positions
-    M-->>A: logits + past_key_values length S
-    A->>A: keep rope_deltas; append selected y1 and mask
-    A->>M: Decode y1[B,1] + past + full mask + position[3,B,1]
-    Note over A,M: pixel/grid/type IDs are absent from Decode
-    M-->>A: logits + cache length S+1
-```
-
-**图 2-6A　Pinned Qwen2.5-VL 的 MRoPE 增量状态。** 视觉张量和网格只参与 Prefill；Decode 的三轴位置由 cache 的绝对位置与 Prefill 保存的 `rope_deltas` 构造。本图不外推到其他 Qwen 版本。
-
 ## 源码入口
 
 - 可执行观测：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
-- Qwen2.5-VL adapter：[labs/native_generation/qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py)
+- 跨章继续：[Part 3 Prefill/Decode 状态机](../03-native-generation/05-prefill-decode-and-batching.md)
 - MRoPE/Token 通用公式：[reference/formulas.md](../../reference/formulas.md)
 - 版本化来源：[reference/source-registry.md](../../reference/source-registry.md)
 
@@ -155,7 +138,7 @@ image placeholder count == 384
 
 ```bash
 cd multimodal-inference-infra
-.venv/bin/python -m pytest tests/test_snapshot.py tests/test_qwen_canonical_generation.py -v
+.venv/bin/python -m pytest tests/test_snapshot.py tests/test_trace_cli.py -v
 ```
 
 ## 常见误区
@@ -164,7 +147,7 @@ cd multimodal-inference-infra
 - 将 384 个视觉特征附加到 480 长度之后；480 已经包含 384 个占位位置。
 - 把 `max(position)+1` 当 KV 长度；KV 按 Token 序列位置写入，本例仍是 480。
 - 认为 text 也有独立三维语义；文本三轴数值相等，等价于 1D 位置。
-- 把 Prefill 的 `pixel_values/image_grid_thw/mm_token_type_ids` 每步重送；固定 adapter 在 Decode 只复用 cache 与 MRoPE delta。
+- 从本章的一次 forward 直接推断所有后续 Decode kwargs；跨步 cache/MRoPE 契约必须按 Part 3 的状态机验证。
 
 ## 参考资料
 

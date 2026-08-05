@@ -45,7 +45,7 @@ cached loop 保留 naïve loop 的生成语义，只改变下一轮 model input�
 
 ## 输出与观测
 
-通用测试期望 cached 输入长度 `3,1,1`、完整 mask 长度 `3,4,5`、positions `[0,1,2],[3],[4]`、step cache 长度 `3,4,5`，并与 naïve 输出 token 完全一致。Qwen boundary 测试还要求 Prefill/Decode 的 position shape 为 `[3,1,4]→[3,1,1]`、Decode input `[1,1]`、视觉 key 集为空，并保存最终 IDs/text/stop reason。`elapsed_ms` 仍不是服务 TTFT/ITL：它没有队列、emit 和 done 边界。
+通用测试期望 cached 输入长度 `3,1,1`、完整 mask 长度 `3,4,5`、positions `[0,1,2],[3],[4]`、step cache 长度 `3,4,5`，并与 naïve 输出 token 完全一致。Qwen boundary 测试还要求 Prefill/Decode 的 position shape 为 `[3,1,4]→[3,1,1]`、Decode input `[1,1]`、视觉 key 集为空，并保存最终 IDs/text/stop reason。runner 同时记录八项 pinned baseline evidence；成功执行若出现 override、resolved commit 缺失/不匹配、framework/model 边界或固定图片摘要漂移，验证状态降为 `Syntax/Logic Checked`。即使为 `Verified`，也只证明 pinned 生成路径，不含 accelerator identity；CUDA/NPU 仍需 backend/device 证据。`elapsed_ms` 仍不是服务 TTFT/ITL：它没有队列、emit 和 done 边界。
 
 ## 图解
 

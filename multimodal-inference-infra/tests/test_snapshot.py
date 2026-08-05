@@ -291,7 +291,6 @@ def test_new_trace_document_contains_every_required_observation_stage():
         "fused_input_sequence",
         "decoder_layers",
         "final_logits",
-        "selected_next_token",
     }
     assert trace["model"]["revision"] == "cc594898137f460bfe9f0759e9844b3ce807cfb5"
     assert trace["execution"]["status"] == "Not Started"

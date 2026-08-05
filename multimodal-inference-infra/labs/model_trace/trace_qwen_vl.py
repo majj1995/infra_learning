@@ -72,7 +72,6 @@ def new_trace_document(model_id: str, model_revision: str) -> dict[str, Any]:
         "fused_input_sequence": None,
         "decoder_layers": {},
         "final_logits": None,
-        "selected_next_token": None,
     }
 
 
@@ -507,24 +506,6 @@ def finalize_trace_validation(trace: dict[str, Any], selected_layer_names: Itera
             trace, name, expected, observed, expected is not None and observed == expected
         )
 
-    selected_next = trace.get("selected_next_token") or {}
-    ids = selected_next.get("ids")
-    expected_batch = input_shape[0] if input_shape is not None and len(input_shape) == 2 else None
-    _add_validation_check(
-        trace,
-        "selected_next_token_batch",
-        expected_batch,
-        len(ids) if isinstance(ids, list) else None,
-        expected_batch is not None and isinstance(ids, list) and len(ids) == expected_batch,
-    )
-    _add_validation_check(
-        trace,
-        "selected_next_token_policy",
-        "greedy_argmax",
-        selected_next.get("policy"),
-        selected_next.get("policy") == "greedy_argmax",
-    )
-
     checks = trace["validation"]["checks"]
     trace["validation"]["status"] = (
         "Verified" if checks and all(check.get("passed") is True for check in checks) else "Syntax/Logic Checked"
@@ -623,12 +604,6 @@ def run_trace(args: argparse.Namespace, trace: dict[str, Any] | None = None) -> 
         "last_position": make_snapshot(
             "final_logits.last_position", last_logits, max_values=args.max_values
         ).to_dict(),
-    }
-    next_ids = last_logits.argmax(dim=-1)
-    trace["selected_next_token"] = {
-        "ids": [int(token_id) for token_id in next_ids.detach().cpu().tolist()],
-        "text": processor.batch_decode(next_ids.detach().cpu(), skip_special_tokens=False),
-        "policy": "greedy_argmax",
     }
     trace["execution"]["stage"] = "trace_finalization"
     _record_shape_checks(trace, inputs, model)

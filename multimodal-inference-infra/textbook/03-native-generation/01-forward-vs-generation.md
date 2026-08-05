@@ -24,7 +24,9 @@
 
 ## 输出
 
-兼容接口返回增长后的 `[B,S+N]` token 张量与 `GenerationStep` 列表；rich cached 接口额外返回每步 phase/input/mask/cache/position/MRoPE 形状、最终 generated IDs 和明确的 `eos|max_new_tokens` stop reason。canonical runner 再把生成 IDs 解码为最终文本，并连同输入资产 hash 与实际 processor grid 原子保存。
+兼容接口返回增长后的 `[B,S+N]` token 张量与 `GenerationStep` 列表；rich cached 接口额外返回每步 phase/input/mask/cache/position/MRoPE 形状、最终 generated IDs 和明确的 `eos|max_new_tokens` stop reason。canonical runner 再把生成 IDs 解码为最终文本，并连同输入资产 hash 与实际 processor grid 原子保存。这条完整 generation 链只在 Part 3 定义；[Part 2](../02-qwen-vl-native-model/05-end-to-end-tensor-trace.md) 停在单次 forward 的 logits/KV 边界。
+
+generation trace 的 `validation.baseline_checks` 对 model ID、requested revision、model/processor resolved commit、Transformers 版本、model type/class 与固定图片 SHA-256 分别记录 `expected/observed/matched/availability`。只有 execution 成功且八项全部可得并匹配，状态才是 `Verified`；任一实验性 `--model/--revision` override、commit 不可得或基线漂移，即使本次生成成功也只能是 `Syntax/Logic Checked`。`Verified` 只证明 pinned 生成路径与所记录的软件/模型/资产证据，不包含加速器 identity；CUDA/NPU 结论仍需独立 backend/device 证据，两种状态都不能单独写成硬件验证。
 
 该 `elapsed_ms` 没有请求到达、排队、网络 emit 或协议 done 事件，所以不是 [metrics.md](../../reference/metrics.md) 定义的 TTFT/ITL/TPOT/E2E。
 
@@ -62,7 +64,7 @@ flowchart LR
     click DEC "../../labs/native_generation/generate.py#generate_cached_result" "查看 rich cached loop"
 ```
 
-**图 3-1A　固定请求从 raster 到最终文本。** 单次 model forward 是 PF 或 DEC 中的一次调用；完整 generation 由外层状态机串联，不经过 vLLM。
+**图 3-1A　固定请求从 raster 到最终文本。** 单次 model forward 是 PF 或 DEC 中的一次调用；完整 generation 由外层状态机串联，不经过 vLLM。图中的全链路属于 Part 3，Part 2 不重复定义。
 
 ## 源码入口
 

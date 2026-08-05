@@ -109,7 +109,7 @@ flowchart LR
 ## 源码入口
 
 - 可执行 trace：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
-- 固定请求完整生成：[labs/native_generation/run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
+- 跨章继续：[Part 3 完整原生生成](../03-native-generation/01-forward-vs-generation.md)
 - 统一形状公式：[reference/tensor-shapes.md](../../reference/tensor-shapes.md)
 - 官方类与 revision 映射：[reference/source-registry.md](../../reference/source-registry.md)
 
@@ -120,10 +120,9 @@ flowchart LR
 ```bash
 cd multimodal-inference-infra
 .venv/bin/python -m labs.model_trace.trace_qwen_vl --help
-.venv/bin/python -m labs.native_generation.run_canonical_qwen --help
 ```
 
-真实环境使用仓库内固定 PNG；generation trace 同时保存输入 identity/SHA-256、processor 实际 `image_grid_thw` 和所有 processor input shapes。`vision_grid_metadata`/`processor.image_grid_thw` 才是实际输入证据，不要把本章 `(1,32,48)` 手算值改写成实测。
+真实环境使用仓库内固定 PNG；本章的单次 forward trace 保存 processor 实际 `image_grid_thw` 和所有 processor input shapes。`vision_grid_metadata` 才是实际输入证据，不要把本章 `(1,32,48)` 手算值改写成实测。输入 identity/SHA-256 与多步 generation 记录由 [Part 3](../03-native-generation/01-forward-vs-generation.md) 统一定义。
 
 ## 常见误区
 

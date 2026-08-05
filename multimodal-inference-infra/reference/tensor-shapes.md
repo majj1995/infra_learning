@@ -1,6 +1,6 @@
 # 通用张量形状与内存基线
 
-本指南的统一模型输入是固定 raster [canonical-vlm-scene.png](../assets/samples/canonical-vlm-scene.png)，其语义参考图为 [canonical-vlm-scene.svg](../assets/samples/canonical-vlm-scene.svg)，字节级可重建源为标准库脚本 [render_canonical_raster.py](../tools/render_canonical_raster.py)。[canonical_request.py](../labs/common/canonical_request.py) 保存仓库内 identity、媒体类型和实际 SHA-256（当前 PNG 为 `3eef51223eac4baa61017ece05cb96ceae67c2d2d51493faa1a5de25c48b04e9`）。请求识别三个彩色几何对象并逐字读取标签 `VLM-7`，使用贪心解码、种子 `7` 和 `max_new_tokens=32`。
+本指南的统一模型输入是固定 raster [canonical-vlm-scene.png](../assets/samples/canonical-vlm-scene.png)，其语义参考图为 [canonical-vlm-scene.svg](../assets/samples/canonical-vlm-scene.svg)，字节级可重建源为标准库脚本 [render_canonical_raster.py](../tools/render_canonical_raster.py)。[canonical_request.py](../labs/common/canonical_request.py) 保存仓库内 identity、媒体类型和固定 expected SHA-256 `3eef51223eac4baa61017ece05cb96ceae67c2d2d51493faa1a5de25c48b04e9`；loader 与 renderer `--check` 都必须命中该常量，不能从当前文件即时重算一个新基线。请求识别三个彩色几何对象并逐字读取标签 `VLM-7`，使用贪心解码、种子 `7` 和 `max_new_tokens=32`。
 
 PNG 与 SVG 图源均固定为 `480×288`；下文 `448×672`、`grid=(1,32,48)` 是单独锁定的 **Teaching Shape Record**，用于贯穿公式和逐层图。两者不是一次真实 processor 调用的输入/输出对，禁止把教学网格标成 canonical PNG 的观测值。纯公式、raster 重建和 fake adapter 边界为 `Syntax/Logic Checked`；权重加载后的实际 shape 为 `Hardware Required`。
 
@@ -88,4 +88,4 @@ cache 长度在“model forward 已返回、当前 logits 选出的 token 尚未
 
 ## 运行后替换教学记录的规则
 
-真实 trace 必须把 `model_revision`、processor revision、输入资产 identity/SHA-256、原图尺寸、processor 后尺寸、`image_grid_thw`、dtype、device、每步 cache/position 状态、最终 Token IDs/text/stop reason 和每个 snapshot 的 `source` 一并保存。只有同一条记录中的 shape 才能沿图中的边相连；若任一值不同，应复制一份实验记录并重算下游视觉 Token、融合长度、Q/K/V 与 KV 载荷，不得只替换表格中的单个数字。
+真实 generation trace 必须把 requested revision、model/processor resolved commit、输入资产 identity/SHA-256、原图尺寸、processor 后尺寸、`image_grid_thw`、dtype、device、每步 cache/position 状态、最终 Token IDs/text/stop reason 一并保存，并对固定基线逐项记录 expected/observed/matched/availability。只有同一条记录中的 shape 才能沿图中的边相连；若任一值不同，应复制一份实验记录并重算下游视觉 Token、融合长度、Q/K/V 与 KV 载荷，不得只替换表格中的单个数字，也不得保留 `Verified`。

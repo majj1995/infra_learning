@@ -1,6 +1,6 @@
-# Qwen2.5-VL 端到端追踪：从固定 raster 到最终 Token
+# Qwen2.5-VL 单次 Forward 追踪：从 Processor 到 Logits/KV
 
-> **验证声明。** 本章的 `[1,32,48]` 等数值来自全书统一的 [`Teaching Shape Record`](../../reference/tensor-shapes.md)，不是本机权重实测。本地已验证两个 CLI 的 import/`--help`、snapshot、generation state machine 与 JSON schema；真实 Qwen2.5-VL forward/generation 状态为 `Hardware Required`。工具只调用原生 Transformers，不经过 vLLM。
+> **验证声明。** 本章的 `[1,32,48]` 等数值来自全书统一的 [`Teaching Shape Record`](../../reference/tensor-shapes.md)，不是本机权重实测。本地只验证了单次 forward CLI 的 import/`--help`、snapshot 与 JSON schema；真实 Qwen2.5-VL forward 状态为 `Hardware Required`。工具只调用原生 Transformers，不经过 vLLM。多步 Prefill/Decode 与最终文本属于 [Part 3](../03-native-generation/01-forward-vs-generation.md)。
 
 ## 学习目标
 
@@ -26,18 +26,7 @@ python -m labs.model_trace.trace_qwen_vl \
 
 可用 `--layers 0,-1` 选择 decoder 层，负索引从末层计。CLI 明确拒绝非 `qwen2_5_vl` 的 model type；版本演进章的结构差异不能靠这个工具“碰运气”追踪。
 
-完整生成使用仓库内 fixed PNG、固定 prompt/seed/greedy/budget，无需重复传入图片或文本：
-
-```bash
-.qwen-venv/bin/python -m labs.native_generation.run_canonical_qwen \
-  --root . \
-  --model Qwen/Qwen2.5-VL-7B-Instruct \
-  --revision cc594898137f460bfe9f0759e9844b3ce807cfb5 \
-  --device auto \
-  --output canonical-generation.json
-```
-
-此命令明确为 **Hardware Required**；本仓库没有执行或制造它的权重输出。
+本章的模型边界到一次 native forward 返回末位置 logits 与 KV 为止；JSON 只保存 bounded logits observations，不展开或序列化 KV tensor。若要继续选择 Token 并追踪固定 PNG 的多步生成，请转到 [Part 3 的 forward/generation 边界](../03-native-generation/01-forward-vs-generation.md)和 [Prefill/Decode 状态机](../03-native-generation/05-prefill-decode-and-batching.md)。
 
 ## 关键对象
 
@@ -64,22 +53,12 @@ python -m labs.model_trace.trace_qwen_vl \
 ### 组件 C：trace document 与 validation
 
 - **为什么存在：** 在加载权重前建立完整 schema，并让“未运行”与“通过检查”机器可辨。
-- **输入与形状：** model ID/requested+resolved revision、framework version、processor outputs、hook observations、logical/materialized logits 与 argmax ID。
-- **运算与公式：** `execution.status` 独立记录 `Not Started/Running/Succeeded/Failed`；`validation.checks` 同时核验 pinned model ID、requested/resolved commit、Transformers `5.9.0`、model type/class、所有必需 observations，以及 fused/layer/logits/next-token shape。还检查 `placeholder_count=Σprod(grid)/m²=merger_output.shape[0]`；只有 execution 成功且全部 check 为 true 才写 `Verified`。
+- **输入与形状：** model ID/requested+resolved revision、framework version、processor outputs、hook observations 与 logical/materialized logits。
+- **运算与公式：** `execution.status` 独立记录 `Not Started/Running/Succeeded/Failed`；`validation.checks` 同时核验 pinned model ID、requested/resolved commit、Transformers `5.9.0`、model type/class、所有必需 model observations 与 fused/layer/logits shape。还检查 `placeholder_count=Σprod(grid)/m²=merger_output.shape[0]`；只有 execution 成功且全部 check 为 true 才写 `Verified`。
 - **参数与计算量：** 无模型参数；JSON 大小由固定字段与有界 sample 决定。
 - **输出与去向：** `trace.json`，供人工 diff 或后续诊断脚本读取。其他 Qwen2.5-VL revision 可以执行，但即使 forward 成功，也因 baseline check 不匹配而只能是 `Syntax/Logic Checked`，不能冒充本教材 pinned execution。
 - **源码定位：** `new_trace_document`、`_record_shape_checks`、`finalize_trace_validation`、`_record_failure` 与 `write_trace`。
 - **可观测中间值：** `software` 记录实际成功导入的 Python/Torch/Transformers，`model` 记录已脱敏 ID、requested revision 与 resolved commit，`execution.error` 只记录受控 stage、异常类型与通用消息；不写完整 prompt、异常原文或本地图片/checkpoint 路径。
-
-### 组件 D：canonical generation trace
-
-- **为什么存在：** 单次 forward 只证明“图文输入可产生一个 next token”，不能证明视觉输入只在 Prefill 消费、KV/MRoPE 在多步 Decode 正确推进，也没有最终停止结果。
-- **输入与形状：** `CanonicalRequest` 指向真实 `480×288` PNG 并携带 identity/SHA-256；processor 返回实际 `input_ids/attention_mask/pixel_values/image_grid_thw/mm_token_type_ids`。
-- **运算与公式：** `Qwen25VLCachedAdapter` 在 Prefill 调 `get_rope_index`，保存 `rope_deltas`；每次 Decode 强制 `input_shape=[B,1]`、`cache_after=cache_before+1`，且 model kwargs 中不允许视觉字段。
-- **参数与计算量：** 不引入模型参数；只将每步标量、shape、输入 key 和 token 写入 trace，不保存完整 KV 或 activation。
-- **输出与去向：** generation JSON 保存实际 grid、输入资产 identity/hash、每步 phase/input/attention/cache/position/token、最终 generated IDs/text 与 `eos|max_new_tokens` stop reason。
-- **源码定位：** [run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)、[qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py) 与 `generate_cached_result`。
-- **可观测中间值：** Prefill/Decode 的 `model_input_keys` 让视觉泄漏可见；`position_ids_shape/rope_deltas_shape/cache_length_before/after` 让 stale state 不能伪装成功。
 
 ## 执行时序
 
@@ -89,10 +68,10 @@ python -m labs.model_trace.trace_qwen_vl \
 4. model type 校验后，按 decoder 层数解析 `0,-1`，注册显式 hooks。
 5. 在 `torch.inference_mode()` 中只做一次 native forward，并传 `logits_to_keep=1`；无 sampling loop，也不物化 `[B,S,V]` 完整 logits。
 6. 无论 forward 成功或抛异常，都在 `finally` 调用每个 handle 的 `remove()`。
-7. 对唯一 materialized 的末位置 logits 做 snapshot 与 greedy argmax，再运行 baseline/完整性 checks，原子替换目标 JSON。
+7. 对唯一 materialized 的末位置 logits 做 bounded snapshot；本章的 forward→logits/KV 边界到此结束，再运行 baseline/完整性 checks 并原子替换目标 JSON。
 8. 任一阶段异常都由外层改写为脱敏失败记录并返回非零；最终写失败会记录 `write_trace` 并重试，持续性文件系统故障时仍保留最初的有效 schema。
 
-完整 generation 复用同一 processor 入口，但在 Prefill 后进入独立 cached 状态机：`pixel/grid/type IDs` 不再传入，只有最新 token、完整 mask、cache、cache position 与 adapter 保存的 MRoPE delta 继续推进；EOS 或预算结束后才写最终文本与 stop reason。
+本章在此结束，不定义下一轮 token append、停止条件或 Decode 状态。完整 generation 的状态转移以 [Part 3](../03-native-generation/05-prefill-decode-and-batching.md) 为唯一叙述入口。
 
 ## 状态变化
 
@@ -108,9 +87,9 @@ python -m labs.model_trace.trace_qwen_vl \
 
 ## 输出与观测
 
-trace 顶层固定包含：`processor_outputs`、`vision_grid_metadata`、`merged_vision_features`、`fused_input_sequence`、`decoder_layers`、`final_logits`、`selected_next_token`、`software`、`execution`、`validation` 与 model metadata。
+本章关注的 trace 段包含：`processor_outputs`、`vision_grid_metadata`、`merged_vision_features`、`fused_input_sequence`、`decoder_layers`、`final_logits`、`software`、`execution`、`validation` 与 model metadata。
 
-generation trace 则固定包含 `request.image(identity/media_type/sha256/size)`、`processor.input_shapes/image_grid_thw`、逐步 `generation.steps`、`generated_token_ids/text/stop_reason`、model/software/execution/validation。两份 trace 可以使用同一输入关联，但前者面向层内 tensor snapshot，后者面向多步生成状态，不互相冒充。
+单次 model forward 的输出边界是末位置 logits 与返回的 KV；trace 只持久化 bounded tensor/logits observations，不把 KV 内容写入 JSON。Token 选择、多步 generation trace 的字段和停止语义见 [Part 3](../03-native-generation/01-forward-vs-generation.md)。
 
 教学 shape 账本如下；真实值以 JSON 为准：
 
@@ -123,8 +102,7 @@ generation trace 则固定包含 `request.image(identity/media_type/sha256/size)
 | each decoder layer | `[1,480,3584]` | residual 保持 shape |
 | logical full logits | `[1,480,152064]` | 只记录理论 shape，不物化 |
 | materialized logits | `[1,1,152064]` | `logits_to_keep=1` 的实际模型输出 |
-| final-position logits snapshot | `[1,152064]` | 供 next-token policy；sample 有界 |
-| selected ID | `[1]` | trace 的 greedy argmax |
+| final-position logits snapshot | `[1,152064]` | 单次 forward 的 logits 观测；sample 有界 |
 
 ## 图解
 
@@ -140,12 +118,11 @@ flowchart LR
     KEEP -->|lm_head| LOG[实际 logits 流<br/>1×152064]
     HS -.->|仅记录 logical shape<br/>不物化| FULL[逻辑 full logits<br/>480×152064]
     LOG --> LAST[末位置 snapshot<br/>1×152064]
-    LAST -->|argmax| ID[next token ID<br/>1]
     linkStyle 0,1,2 stroke-width:5px
     linkStyle 3 stroke-width:2px
     linkStyle 4 stroke-width:5px
     linkStyle 5,6 stroke-width:7px
-    linkStyle 7,8,9,10 stroke-width:2px
+    linkStyle 7,8,9 stroke-width:2px
 ```
 
 **图 2-9　Sankey-style 张量流。** 线宽只帮助辨认“位置流量”收缩/汇合，不代表字节的精确比例；每条边上的 shape 才是可计算证据。
@@ -168,47 +145,19 @@ sequenceDiagram
     H-->>R: bounded TensorSnapshot records
     M-->>R: one-position logits + past_key_values
     R->>H: finally remove every handle
-    R->>R: last logits -> greedy argmax; run baseline + completeness checks
+    R->>R: snapshot last logits; run baseline + completeness checks
     R-->>C: succeeded trace or controlled-stage exception
     C->>J: atomic final or redacted error trace
 ```
 
 **图 2-10　跨函数执行时序。** hook 生命周期包住且只包住 model forward；清理不依赖 forward 成功。
 
-```mermaid
-sequenceDiagram
-    participant C as run_canonical_qwen
-    participant P as fixed processor/chat template
-    participant A as Qwen25VLCachedAdapter
-    participant L as generate_cached_result
-    participant M as Qwen2.5-VL model
-    participant J as generation JSON
-    C->>P: PNG path + fixed prompt
-    P-->>C: tensors + actual image_grid_thw
-    C->>A: processor inputs
-    C->>L: IDs + mask + adapter + greedy budget
-    L->>A: prepare Prefill
-    A->>M: full IDs + vision + 3D positions
-    M-->>L: logits + cache + rope delta
-    loop until EOS or max_new_tokens
-        L->>A: prepare Decode with latest token
-        A->>M: token[1,1] + full mask + past + MRoPE position
-        M-->>L: logits + advanced cache
-    end
-    L-->>C: final IDs + steps + stop reason
-    C->>P: decode generated IDs
-    C->>J: asset hash + actual grid + steps + IDs/text/stop
-```
-
-**图 2-11　固定请求的完整原生生成闭环。** 唯一视觉计算发生在 Prefill；循环中的每个 Decode 都是单 Token，并复用 cache 与 adapter 维护的位置状态。
-
 ## 源码入口
 
 - CLI：[labs/model_trace/trace_qwen_vl.py](../../labs/model_trace/trace_qwen_vl.py)
-- 完整生成：[labs/native_generation/run_canonical_qwen.py](../../labs/native_generation/run_canonical_qwen.py)
-- 专用 adapter：[labs/native_generation/qwen2_5_vl.py](../../labs/native_generation/qwen2_5_vl.py)
 - Snapshot：[labs/model_trace/snapshot.py](../../labs/model_trace/snapshot.py)
 - 单元测试：[tests/test_snapshot.py](../../tests/test_snapshot.py)
+- 跨章继续：[Part 3 完整原生生成](../03-native-generation/01-forward-vs-generation.md)
 - 证据：[reference/source-registry.md](../../reference/source-registry.md)
 
 ## 实验
@@ -218,12 +167,11 @@ sequenceDiagram
 ```bash
 cd multimodal-inference-infra
 .venv/bin/python -m pytest tests/test_snapshot.py tests/test_trace_cli.py \
-  tests/test_shape_math.py tests/test_qwen_canonical_generation.py -v
+  tests/test_shape_math.py -v
 .venv/bin/python -m labs.model_trace.trace_qwen_vl --help
-.venv/bin/python -m labs.native_generation.run_canonical_qwen --help
 ```
 
-真实运行 `Hardware Required`：需要 PyTorch、Transformers `v5.9.0`、约 16 GB 权重及足够设备/主存；本仓库不自动下载。generation runner 成功时只写实际 processor grid 和逐步状态；失败时写脱敏失败类型，不把 Teaching Shape Record 写成 observation。
+真实运行 `Hardware Required`：需要 PyTorch、Transformers `v5.9.0`、约 16 GB 权重及足够设备/主存；本仓库不自动下载。单次 forward 成功时只写实际 processor grid 与 bounded observations；失败时写脱敏失败类型，不把 Teaching Shape Record 写成 observation。完整 runner 的实验命令只在 Part 3 给出。
 
 ## 常见误区
 

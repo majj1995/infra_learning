@@ -8,7 +8,7 @@
 
 | 问题 | NVIDIA CUDA | Ascend CANN | 需要保留的证据 | 注意事项 |
 | --- | --- | --- | --- | --- |
-| 固定 raster 是否真正完成原生生成 | [Qwen2.5-VL canonical runner](../labs/native_generation/run_canonical_qwen.py) + 目标 CUDA PyTorch 环境 | 同一 runner + 已核验 torch_npu 兼容环境 | asset identity/SHA-256、实际 grid、逐步 phase/input/cache/position/token、最终 IDs/text/stop | 只支持 pinned Qwen2.5-VL；不经过 vLLM；未执行时保持 `Hardware Required` |
+| 固定 raster 是否真正完成原生生成 | [Qwen2.5-VL canonical runner](../labs/native_generation/run_canonical_qwen.py) + 目标 CUDA PyTorch 环境 | 同一 runner + 已核验 torch_npu 兼容环境 | model/processor resolved commit、asset identity/SHA-256、实际 grid、逐步 phase/input/cache/position/token、最终 IDs/text/stop | CLI override 只供实验；仅完整 pinned baseline 可 `Verified`，任一 mismatch/unavailable 降为 `Syntax/Logic Checked`；两种状态都不单独证明 CUDA/NPU，硬件结论还需 backend/device 证据；不经过 vLLM |
 | 框架版本、设备是否可见 | [安全后端探针](../labs/backend_probe/probe.py) | 同一探针 | JSON 的版本、设备名、validation state | 不含驱动/固件/image digest；不是 benchmark |
 | CPU 准备、runtime launch、stream 空洞、通信重叠 | Nsight Systems `2025.3`，启用 CUDA/NVTX/PyTorch trace | Ascend PyTorch Profiler + MindStudio Insight | 限定时间窗的 timeline、operator/kernel/communication 事件 | 先 warm-up；trace 本身可能含 shape/name，按数据政策保管 |
 | 服务请求阶段与设备事件对齐 | NVTX/框架 profiler + vLLM 请求指标 | MS Service Profiler + Ascend PyTorch Profiler | request/trace ID、TTFT/ITL 与设备时间窗 | 两栈事件名无需相同，阶段定义要相同 |

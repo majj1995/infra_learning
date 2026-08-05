@@ -1,6 +1,6 @@
 # 多模态推理 Infra 学习指南
 
-本项目用同一个固定 PNG 图文请求贯穿“Qwen-VL 原生模型 → 不使用服务引擎的生成 → 从问题推导 vLLM → vLLM 完整架构 → CUDA/Ascend 后端 → 性能判断与排障”。模型结构、引擎机制和设备实现是三个独立边界：先看清模型每层输入输出，再理解引擎为并发、缓存和服务化解决什么问题，最后判断后端如何承载这些机制。原生路径既有单次 forward 的逐层 trace，也有从 raster、processor、Prefill 到多步 Decode 和最终文本的完整 cached generation trace。
+本项目用同一个固定 PNG 图文请求贯穿“Qwen-VL 原生模型 → 不使用服务引擎的生成 → 从问题推导 vLLM → vLLM 完整架构 → CUDA/Ascend 后端 → 性能判断与排障”。模型结构、引擎机制和设备实现是三个独立边界：先看清模型每层输入输出，再理解引擎为并发、缓存和服务化解决什么问题，最后判断后端如何承载这些机制。Part 2 的原生模型路径只做一次 forward 并停在 logits/KV；Part 3 才定义从 raster、processor、Prefill 到多步 Decode 和最终文本的完整 cached generation trace。
 
 开始前请先看[版本基线](reference/version-baseline.md)、[固定请求与张量基线](reference/tensor-shapes.md)和[验证状态](#验证与证据)。每章遵守[内容契约](reference/content-contract.md)，版本敏感断言可在[来源登记表](reference/source-registry.md)回溯。
 
@@ -29,7 +29,7 @@ flowchart LR
 2. [视觉编码器与 Patch Merger](textbook/02-qwen-vl-native-model/02-vision-encoder.md)
 3. [模态融合与 MRoPE](textbook/02-qwen-vl-native-model/03-modality-fusion-and-mrope.md)
 4. [语言 Decoder：GQA、MLP、RMSNorm 与 LM Head](textbook/02-qwen-vl-native-model/04-language-decoder.md)
-5. [固定请求的端到端张量追踪](textbook/02-qwen-vl-native-model/05-end-to-end-tensor-trace.md)
+5. [固定请求的单次 Forward 张量追踪](textbook/02-qwen-vl-native-model/05-end-to-end-tensor-trace.md)
 6. [Qwen2.5-VL 到 Qwen3/3.5/3.6 的证据化演进](textbook/02-qwen-vl-native-model/06-qwen-version-evolution.md)
 
 ### 03 不使用服务引擎的原生生成
@@ -105,10 +105,10 @@ flowchart LR
 | 状态 | 含义 |
 | --- | --- |
 | `Verified` | 已在所声明的环境实际运行，并保留了足以复现的记录。 |
-| `Syntax/Logic Checked` | 已完成语法、静态、CPU 单元测试或小规模逻辑验证；不能外推为目标加速器结果。 |
+| `Syntax/Logic Checked` | 已完成语法、静态、CPU 单元测试或小规模逻辑验证，或成功实验未命中完整 pinned baseline；不能外推为目标加速器结果。 |
 | `Hardware Required` | 必须在指定 GPU/NPU、软件兼容行和工作负载上验证；不得填入推测性能。 |
 
-第一版包含 **38 章、72 张教材 Mermaid 图、7 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`119 passed, 7 skipped`，文档契约验证 `38 chapters`；7 个 skip 均来自本环境未安装 PyTorch 的 sampling 可选测试。CUDA/NPU 与真实 Qwen 权重路径未在此次验收中执行，仍按章节标为 `Hardware Required`。以上只证明仓库逻辑与文档结构。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
+第一版包含 **38 章、70 张教材 Mermaid 图、7 组实验入口和 4 个排障案例**。本地 CPU 验收环境为 Python `3.12.10`：`135 passed, 7 skipped`，文档契约验证 `38 chapters`；7 个 skip 均来自本环境未安装 PyTorch 的 sampling 可选测试。CUDA/NPU 与真实 Qwen 权重路径未在此次验收中执行，仍按章节标为 `Hardware Required`。以上只证明仓库逻辑与文档结构。环境组合与 910B/“910C”边界见[兼容矩阵](reference/compatibility-matrix.md)。
 
 本地复核环境要求 Python `3.11+` 与 `uv`。`uv.lock` 使用默认 PyPI registry；先从 lock 创建/同步环境，再始终使用该环境中的解释器：
 

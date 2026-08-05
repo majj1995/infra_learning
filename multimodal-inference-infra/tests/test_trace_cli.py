@@ -169,7 +169,6 @@ def _complete_pinned_trace():
         "materialized_shape": [1, 1, 16],
         "last_position": _snapshot("final_logits.last_position", (1, 16)),
     }
-    trace["selected_next_token"] = {"ids": [3], "text": ["x"], "policy": "greedy_argmax"}
     trace["validation"]["checks"] = [
         {"name": "image_placeholders_equal_merged_tokens", "passed": True},
         {"name": "merger_output_equal_merged_tokens", "passed": True},
@@ -205,7 +204,13 @@ def test_layer_zero_uses_one_hook_and_reuses_its_input_snapshot():
     trace_qwen_vl._remove_hooks(handles)
 
 
-def test_complete_pinned_trace_is_verified():
+def test_trace_schema_stops_at_forward_logits_without_selected_token():
+    trace = trace_qwen_vl.new_trace_document("model", "revision")
+
+    assert "selected_next_token" not in trace
+
+
+def test_complete_pinned_forward_trace_is_verified_without_selected_token():
     trace, selected_layers = _complete_pinned_trace()
 
     trace_qwen_vl.finalize_trace_validation(trace, selected_layers)

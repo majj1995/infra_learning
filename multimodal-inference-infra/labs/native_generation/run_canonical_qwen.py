@@ -16,15 +16,33 @@ import platform
 import tempfile
 from typing import Any
 
-from labs.common.canonical_request import CanonicalRequest, load_canonical_request
+from labs.common.canonical_request import (
+    CANONICAL_IMAGE_SHA256,
+    CanonicalRequest,
+    load_canonical_request,
+)
 from labs.native_generation.generate import generate_cached_result
 from labs.native_generation.qwen2_5_vl import Qwen25VLCachedAdapter
 
 
-PINNED_MODEL_ID = "Qwen/Qwen2.5-VL-7B-Instruct"
-PINNED_MODEL_REVISION = "cc594898137f460bfe9f0759e9844b3ce807cfb5"
-PINNED_TRANSFORMERS_VERSION = "5.9.0"
-GENERATION_TRACE_SCHEMA = "qwen2.5-vl-canonical-generation-v1"
+CANONICAL_MODEL_ID = "Qwen/Qwen2.5-VL-7B-Instruct"
+CANONICAL_REQUESTED_REVISION = "cc594898137f460bfe9f0759e9844b3ce807cfb5"
+CANONICAL_RESOLVED_MODEL_COMMIT = "cc594898137f460bfe9f0759e9844b3ce807cfb5"
+CANONICAL_RESOLVED_PROCESSOR_COMMIT = "cc594898137f460bfe9f0759e9844b3ce807cfb5"
+CANONICAL_TRANSFORMERS_VERSION = "5.9.0"
+CANONICAL_MODEL_TYPE = "qwen2_5_vl"
+CANONICAL_MODEL_CLASS = "Qwen2_5_VLForConditionalGeneration"
+GENERATION_TRACE_SCHEMA = "qwen2.5-vl-canonical-generation-v2"
+_BASELINE_EXPECTED = {
+    "model_id": CANONICAL_MODEL_ID,
+    "requested_revision": CANONICAL_REQUESTED_REVISION,
+    "resolved_model_commit": CANONICAL_RESOLVED_MODEL_COMMIT,
+    "resolved_processor_commit": CANONICAL_RESOLVED_PROCESSOR_COMMIT,
+    "transformers_version": CANONICAL_TRANSFORMERS_VERSION,
+    "model_type": CANONICAL_MODEL_TYPE,
+    "model_class": CANONICAL_MODEL_CLASS,
+    "image_sha256": CANONICAL_IMAGE_SHA256,
+}
 _VISUAL_INPUT_NAMES = {
     "pixel_values",
     "pixel_values_videos",
@@ -43,8 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="Guide repository root")
-    parser.add_argument("--model", default=PINNED_MODEL_ID)
-    parser.add_argument("--revision", default=PINNED_MODEL_REVISION)
+    parser.add_argument("--model", default=CANONICAL_MODEL_ID)
+    parser.add_argument("--revision", default=CANONICAL_REQUESTED_REVISION)
     parser.add_argument("--device", default="auto", help="Model device or 'auto'")
     parser.add_argument("--output", required=True, type=Path)
     return parser
@@ -82,7 +100,7 @@ def _step_document(step: object) -> dict[str, Any]:
     return document
 
 
-def _validate_request_asset(request: CanonicalRequest) -> None:
+def _validate_request_asset(request: CanonicalRequest) -> str:
     if not request.image_path.is_file():
         raise FileNotFoundError("canonical raster asset is missing")
     digest = hashlib.sha256(request.image_path.read_bytes()).hexdigest()
@@ -90,6 +108,79 @@ def _validate_request_asset(request: CanonicalRequest) -> None:
         raise ValueError("canonical raster SHA-256 does not match request identity")
     if request.image_path.suffix.lower() != ".png" or request.image_media_type != "image/png":
         raise ValueError("canonical Qwen2.5-VL runner requires the fixed PNG raster")
+    return digest
+
+
+def _resolved_commit(subject: object) -> object | None:
+    """Read exposed Hub commit evidence without guessing from requested revision."""
+    candidates: list[str] = []
+
+    def add(value: object) -> None:
+        if isinstance(value, str) and value and value not in candidates:
+            candidates.append(value)
+
+    add(getattr(subject, "_commit_hash", None))
+    config = getattr(subject, "config", None)
+    add(getattr(config, "_commit_hash", None))
+    for component_name in ("image_processor", "tokenizer", "video_processor"):
+        component = getattr(subject, component_name, None)
+        add(getattr(component, "_commit_hash", None))
+        init_kwargs = getattr(component, "init_kwargs", None)
+        if isinstance(init_kwargs, dict):
+            add(init_kwargs.get("_commit_hash"))
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+    return sorted(candidates)
+
+
+def _baseline_observations(trace: dict[str, Any]) -> dict[str, object]:
+    model = trace.get("model") if isinstance(trace.get("model"), dict) else {}
+    software = trace.get("software") if isinstance(trace.get("software"), dict) else {}
+    request = trace.get("request") if isinstance(trace.get("request"), dict) else {}
+    image = request.get("image") if isinstance(request.get("image"), dict) else {}
+    processor = trace.get("processor") if isinstance(trace.get("processor"), dict) else {}
+    return {
+        "model_id": model.get("id"),
+        "requested_revision": model.get("requested_revision"),
+        "resolved_model_commit": model.get("resolved_commit"),
+        "resolved_processor_commit": processor.get("resolved_commit"),
+        "transformers_version": software.get("transformers"),
+        "model_type": model.get("model_type"),
+        "model_class": model.get("class"),
+        "image_sha256": image.get("sha256"),
+    }
+
+
+def _expected_validation_status(trace: dict[str, Any]) -> str:
+    execution = trace.get("execution")
+    if not isinstance(execution, dict) or execution.get("status") != "Succeeded":
+        return "Hardware Required"
+    observed = _baseline_observations(trace)
+    return (
+        "Verified"
+        if all(observed[name] == expected for name, expected in _BASELINE_EXPECTED.items())
+        else "Syntax/Logic Checked"
+    )
+
+
+def _finalize_baseline_validation(trace: dict[str, Any]) -> None:
+    observed = _baseline_observations(trace)
+    checks: dict[str, dict[str, object]] = {}
+    for name, expected in _BASELINE_EXPECTED.items():
+        value = observed[name]
+        available = value is not None
+        checks[name] = {
+            "expected": expected,
+            "observed": value,
+            "matched": available and value == expected,
+            "availability": available,
+        }
+    trace["validation"] = {
+        "status": _expected_validation_status(trace),
+        "baseline_checks": checks,
+    }
 
 
 def run_canonical_generation(
@@ -100,10 +191,11 @@ def run_canonical_generation(
     eos_token_id: int | tuple[int, ...] | list[int],
     model_id: str,
     model_revision: str,
-    validation_status: str,
+    transformers_version: str,
+    torch_version: str | None = None,
 ) -> dict[str, Any]:
     """Execute the fixed request with supplied production or deterministic components."""
-    _validate_request_asset(request)
+    image_sha256 = _validate_request_asset(request)
     messages = [
         {
             "role": "user",
@@ -144,16 +236,22 @@ def run_canonical_generation(
         "schema_version": GENERATION_TRACE_SCHEMA,
         "model": {
             "id": model_id,
+            "requested_revision": model_revision,
             "revision": model_revision,
+            "resolved_commit": _resolved_commit(model),
             "class": type(model).__name__,
             "model_type": getattr(getattr(model, "config", None), "model_type", None),
         },
-        "software": {"python": platform.python_version()},
+        "software": {
+            "python": platform.python_version(),
+            "torch": torch_version,
+            "transformers": transformers_version,
+        },
         "request": {
             "image": {
                 "identity": request.image_identity,
                 "media_type": request.image_media_type,
-                "sha256": request.image_sha256,
+                "sha256": image_sha256,
                 "size_bytes": request.image_path.stat().st_size,
             },
             "prompt": request.prompt,
@@ -163,6 +261,7 @@ def run_canonical_generation(
             "max_new_tokens": request.max_new_tokens,
         },
         "processor": {
+            "resolved_commit": _resolved_commit(processor),
             "input_shapes": {name: _shape(value) for name, value in inputs.items()},
             "image_grid_thw": {"shape": _shape(grid), "values": _tolist(grid)},
         },
@@ -173,8 +272,9 @@ def run_canonical_generation(
             "stop_reason": result.stop_reason,
         },
         "execution": {"status": "Succeeded"},
-        "validation": {"status": validation_status},
+        "validation": {},
     }
+    _finalize_baseline_validation(trace)
     errors = validate_generation_trace(trace)
     if errors:
         raise RuntimeError("invalid canonical generation trace: " + "; ".join(errors))
@@ -200,6 +300,36 @@ def validate_generation_trace(trace: dict[str, Any]) -> list[str]:
         processor.get("image_grid_thw"), dict
     ):
         errors.append("processor.image_grid_thw is missing")
+
+    validation = trace.get("validation")
+    checks = validation.get("baseline_checks") if isinstance(validation, dict) else None
+    observations = _baseline_observations(trace)
+    if not isinstance(checks, dict):
+        errors.append("validation.baseline_checks is missing")
+    else:
+        for name, expected in _BASELINE_EXPECTED.items():
+            check = checks.get(name)
+            observed = observations[name]
+            available = observed is not None
+            matched = available and observed == expected
+            if not isinstance(check, dict):
+                errors.append(f"validation.baseline_checks.{name} is missing")
+                continue
+            if check.get("expected") != expected:
+                errors.append(f"validation.baseline_checks.{name}.expected is invalid")
+            if check.get("observed") != observed:
+                errors.append(f"validation.baseline_checks.{name}.observed is inconsistent")
+            if check.get("availability") is not available:
+                errors.append(f"validation.baseline_checks.{name}.availability is inconsistent")
+            if check.get("matched") is not matched:
+                errors.append(f"validation.baseline_checks.{name}.matched is inconsistent")
+    expected_status = _expected_validation_status(trace)
+    observed_status = validation.get("status") if isinstance(validation, dict) else None
+    if observed_status != expected_status:
+        errors.append(
+            "validation.status is inconsistent with execution and baseline evidence: "
+            f"expected {expected_status}, observed {observed_status}"
+        )
 
     generation = trace.get("generation")
     if not isinstance(generation, dict):
@@ -261,10 +391,6 @@ def _load_and_run(args: argparse.Namespace) -> dict[str, Any]:
         raise RuntimeError(
             "Canonical weight execution requires PyTorch and Transformers 5.9.0."
         ) from error
-    if transformers.__version__ != PINNED_TRANSFORMERS_VERSION:
-        raise RuntimeError(
-            f"expected Transformers {PINNED_TRANSFORMERS_VERSION}, got {transformers.__version__}"
-        )
     request = load_canonical_request(args.root.expanduser().resolve())
     torch.manual_seed(request.seed)
     processor = AutoProcessor.from_pretrained(args.model, revision=args.revision)
@@ -275,7 +401,7 @@ def _load_and_run(args: argparse.Namespace) -> dict[str, Any]:
     if args.device != "auto":
         model = model.to(args.device)
     model.eval()
-    if model.config.model_type != "qwen2_5_vl":
+    if model.config.model_type != CANONICAL_MODEL_TYPE:
         raise ValueError("canonical runner supports only Qwen2.5-VL weights")
     eos_token_id = model.generation_config.eos_token_id
     if not isinstance(eos_token_id, (int, list, tuple)):
@@ -287,12 +413,13 @@ def _load_and_run(args: argparse.Namespace) -> dict[str, Any]:
         eos_token_id=eos_token_id,
         model_id=args.model,
         model_revision=args.revision,
-        validation_status="Verified",
-    )
-    trace["software"].update(
-        {"torch": torch.__version__, "transformers": transformers.__version__}
+        transformers_version=transformers.__version__,
+        torch_version=torch.__version__,
     )
     trace["execution"]["device"] = args.device
+    errors = validate_generation_trace(trace)
+    if errors:
+        raise RuntimeError("invalid canonical generation trace: " + "; ".join(errors))
     return trace
 
 
@@ -321,6 +448,13 @@ if __name__ == "__main__":
 
 
 __all__ = [
+    "CANONICAL_MODEL_CLASS",
+    "CANONICAL_MODEL_ID",
+    "CANONICAL_MODEL_TYPE",
+    "CANONICAL_REQUESTED_REVISION",
+    "CANONICAL_RESOLVED_MODEL_COMMIT",
+    "CANONICAL_RESOLVED_PROCESSOR_COMMIT",
+    "CANONICAL_TRANSFORMERS_VERSION",
     "GENERATION_TRACE_SCHEMA",
     "run_canonical_generation",
     "validate_generation_trace",

@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import struct
+import sys
 import zlib
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from labs.common.canonical_request import CANONICAL_IMAGE_SHA256
 
 
 WIDTH = 480
@@ -94,6 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     rendered = render_png_bytes()
+    if hashlib.sha256(rendered).hexdigest() != CANONICAL_IMAGE_SHA256:
+        return 1
     if args.check:
         return 0 if args.output.is_file() and args.output.read_bytes() == rendered else 1
     args.output.parent.mkdir(parents=True, exist_ok=True)
