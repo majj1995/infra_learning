@@ -58,7 +58,7 @@ runbook 的目标不是立刻给出万能修复，而是在保护业务后，用
 
 ### 修复后：回归和复盘
 
-恢复原 workload distribution，而不是只跑最小复现。比较质量、失败/undefined、P50/P90/P99、Goodput、内存、每 rank skew 与重复运行。修复若改变输入政策、dtype、量化或并行拓扑，必须重新过质量和容量门。
+恢复原 workload distribution，而不是只跑最小复现。沿用原 `quality_rule_id`，比较三态质量计数、失败/undefined、mean/P50/P90/P99/max、Goodput、内存、每 rank skew 与重复运行；未评估质量不得算通过。修复若改变输入政策、dtype、量化或并行拓扑，必须重新过质量和容量门。
 
 ## 状态变化
 

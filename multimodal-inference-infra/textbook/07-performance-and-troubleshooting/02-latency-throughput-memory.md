@@ -18,7 +18,7 @@
 
 - `t0`、全部 `token_times`、独立协议终态 `t_done`；
 - `N_text`、processor 实测 `N_visual`、`N_in`、`N_out`；
-- success/failed/cancelled/timeout、error type、quality pass；
+- success/failed/cancelled/timeout、error type、三态 `quality_pass=true/false/null` 与 `quality_rule_id`；
 - `scheduled_time`、processor/queue/prefill/decode/output 子区间（若可得）；
 - 固定 `(w0,w1]` 与是否为 baseline/profile/drain；
 - 分阶段 live/reserved/peak memory、KV blocks、媒体 cache、graph/workspace 与每 rank 值。
@@ -41,7 +41,7 @@ tail completion = 250 - 235 = 15 ms
 
 `E2E=TTFT+(N_out-1)×TPOT` 在这里不成立，因为 `t_done` 晚于最后 Token。零输出请求的 E2E 仍定义，TTFT/ITL/TPOT 未定义；单 Token 请求定义 E2E/TTFT，但 TPOT 未定义。失败请求若已 emit 可计算 Token 指标，但必须按失败终态分组，不能混入无标签的成功 P99。
 
-聚合时，unqualified E2E/TTFT/TPOT 主分布只使用完成窗口内成功请求：E2E 包含零输出成功；TTFT 要求 `N_out≥1`；TPOT 要求 `N_out≥2`。同时报告各终态 count/E2E 和每项 eligible/undefined count。
+聚合时，unqualified E2E/TTFT/TPOT 主分布只使用完成窗口内成功请求：E2E 包含零输出成功；TTFT 要求 `N_out≥1`；TPOT 要求 `N_out≥2`。成功 ITL 主分布从同一 cohort 展平所有原始相邻 Token intervals，单 Token 和零输出没有 interval。默认输出给出 E2E/TTFT/TPOT 的请求级 mean/P50/P90/P99、TTFT max，以及 ITL 的 interval-equal mean/P50/P90/P99/max；失败、取消和超时按同一规则另分组，不能混入成功主分布。
 
 ### 吞吐与 Goodput 账
 
@@ -54,7 +54,7 @@ output throughput  = successful output token events / window seconds
 
 成功请求在窗口内 emit、但窗口后才 done 的 Token 仍进入本窗输出吞吐；完成于本窗的请求也不能把窗口外 Token 整包计入。失败/取消的部分输出单列。`summarize.py` 据此分别输出 `successful_output_token_event_count` 和 `partial_failed_output_token_event_count`。
 
-Goodput 分母是同一窗口的全部 `R_done`，判定为 `success AND quality_pass AND every required SLO metric is defined and passes`。聚合器保留 completion/success/quality 与 E2E/TTFT/TPOT defined counts；具体 SLO 阈值由实验卡声明后在 raw 请求级应用。若 SLO 含 TPOT，单 Token 请求因 undefined 严格判非 good，不能从分母删除。
+Goodput 分母是同一窗口的全部 `R_done`，判定为 `success AND quality_pass is True AND every required SLO metric is defined and passes`。`quality_pass=None` 表示未评估，质量是实验 SLO 必需门时必须严格判非 good；它不能因字段缺失而升级为 pass。聚合器保留 quality defined/pass/fail/undefined、`quality_rule_id` 是否定义，以及 E2E/TTFT/TPOT defined counts；具体规则 identity 和 SLO 阈值由实验卡声明后在 raw 请求级应用。若 SLO 含 TPOT，单 Token 请求因 undefined 严格判非 good，不能从分母删除。
 
 ### 百分位账
 
@@ -86,7 +86,7 @@ GPU 用 PyTorch memory stats/snapshot 与 Nsight 时间线交叉；NPU 用 `torc
 
 ## 输出
 
-结果表至少包含：窗口与 measurement plane；各终态请求数；成功 E2E/TTFT/TPOT 的 eligible count、P50/P90/P99；ITL interval count/percentiles；成功 done/emit 与失败部分 emit；请求/输出 throughput；Goodput SLO、undefined counts 与 good count；各 rank 分阶段 live/reserved/peak memory；workload 的 text/visual/output 分布。
+结果表至少包含：窗口与 measurement plane；各终态请求数；成功 E2E/TTFT/TPOT 的 eligible count 与 mean/P50/P90/P99，TTFT max；ITL eligible-request/interval count 与 interval-equal mean/P50/P90/P99/max；失败/取消/超时的对应独立分组；成功 done/emit 与失败部分 emit；请求/输出 throughput；质量 defined/pass/fail/undefined、rule-defined count、Goodput SLO/undefined/good count；各 rank 分阶段 live/reserved/peak memory；workload 的 text/visual/output 分布。
 
 不能用单一“GPU/NPU 利用率”补齐缺失证据。SM/AI Core active、DRAM/HBM throughput、Tensor/Vector unit、KV usage、host processor 和 collective 时间必须分别命名。
 
@@ -98,17 +98,20 @@ flowchart LR
     B --> C[queue and admission]
     C --> D[prefill and visual encoder]
     D --> E[t1 first visible token]
-    E --> F[decode and scheduler gaps]
+    E --> F[decode and scheduler gaps with raw ITL intervals]
     F --> G[tN final token]
     G --> H[t_done protocol terminal]
     A -.E2E.-> H
     A -.TTFT.-> E
-    E -.N_out minus 1 intervals define TPOT.-> G
+    E -.request equal TPOT over N_out minus 1.-> G
+    F -.interval equal ITL samples.-> J[ITL mean percentiles and max]
+    H --> Q{quality true false or null}
+    Q --> R[Goodput candidate only when explicitly true]
     D -.weights plus workspace plus media cache.-> I[device memory peak]
     F -.KV live plus graph and allocator.-> I
 ```
 
-**图 7-2　延迟与内存分解。** 箭头是因果阶段，不表示跨请求时这些阶段互不重叠；E2E/TTFT 使用可见事件，内部 Prefill/Decode 只作定位证据。内存峰值必须在实际时点合并分项，而不是把不同时间的 maxima 相加。
+**图 7-2　延迟、质量与内存分解。** 箭头是因果阶段，不表示跨请求时这些阶段互不重叠；E2E/TTFT 使用可见事件，内部 Prefill/Decode 只作定位证据。TPOT 先在请求内平均再按请求等权聚合，ITL 则把原始 interval 等权聚合；质量未知不通过 Goodput 门。内存峰值必须在实际时点合并分项，而不是把不同时间的 maxima 相加。
 
 ## 源码入口
 

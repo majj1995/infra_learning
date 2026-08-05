@@ -113,7 +113,7 @@ Goodput 与吞吐共用同一完成事件窗口 `W=(w0,w1]`，而不是另造 of
 ```text
 R_done^p(W) = {r | t_done^p(r) in (w0,w1]}
 
-is_good(r) = success(r) AND quality_pass(r)
+is_good(r) = success(r) AND (quality_pass(r) is True)
              AND all(defined(metric_j(r))
                      AND metric_j(r) satisfies SLO_j
                      for every metric j required by SLO)
@@ -122,7 +122,7 @@ goodput^p(W) = Σ_(r in R_done^p(W)) 1[is_good(r)] / T
                                                         [good request/s]
 ```
 
-本书采用严格的未定义规则：SLO 要求的任一指标未定义，则该终态请求不算 good，并增加 `undefined_slo_count{metric}`。因此 `N_out=1` 的请求在 SLO 含 TPOT 时不算 good；`N_out=0` 时 TTFT/TPOT 均未定义。不得把这些请求从窗口集合静默删除。
+`quality_pass∈{true,false,null}`，其中 `null` 表示质量未评估，绝不等价于 `true`；每次可发布实验必须保存预先声明的 `quality_rule_id`，使规则、阈值与评分器身份可追溯。本书采用严格的未定义规则：质量门或 SLO 要求的任一指标未定义，则该终态请求不算 good，并增加相应 undefined count。因此 `N_out=1` 的请求在 SLO 含 TPOT 时不算 good；`N_out=0` 时 TTFT/TPOT 均未定义。不得把这些请求从窗口集合静默删除。
 
 窗口开始前已在途、但在 `W` 内 done 的请求属于 `R_done`；窗口内到达但在 `w1` 后 done 的请求不属于当前窗口，只进入其实际完成的后续窗口。滚动完成窗口不向当前窗口 drain。有限压测在停止发压后继续记录独立的 drain 窗口，并分别报告，不把 drain 完成事件回填到先前窗口。还须报告 `|R_done|`、good 数、各终态数、`undefined_slo_count` 与 offered load。
 

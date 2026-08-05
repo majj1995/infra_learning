@@ -64,7 +64,7 @@ W = distribution(
 
 ## 输出
 
-场景决策记录应给出：workload vector/version、SLO/quality、候选兼容行、容量边界、基线与每个单变量实验、Goodput knee、峰值内存、GPU/NPU 分阶段证据、选择与回退方案。若硬件实验未做，方案状态只能是 `Hardware Required`，不能填入估算“提升百分比”。
+场景决策记录应给出：workload vector/version、SLO、非空 `quality_rule_id` 及三态质量计数、候选兼容行、容量边界、基线与每个单变量实验、Goodput knee、峰值内存、GPU/NPU 分阶段证据、选择与回退方案。只有 `quality_pass is True` 可进入质量通过集合，未评估请求不得静默算 good。若硬件实验未做，方案状态只能是 `Hardware Required`，不能填入估算“提升百分比”。
 
 建议把最终选择表达为条件句，例如：“在 workload hash X、完成窗口 W、质量规则 Q 下，配置 A 满足 SLO；当 visual tokens 或并发超过容量门槛 C 时回退到输入降级/队列/配置 B。”这比“配置 A 最快”更可操作。
 

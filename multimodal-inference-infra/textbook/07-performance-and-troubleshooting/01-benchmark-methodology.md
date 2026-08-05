@@ -19,7 +19,7 @@
 | 组 | 必需字段 | 为什么不能省略 |
 | --- | --- | --- |
 | 系统 | model/processor revision、dtype、量化、引擎/后端完整版本、设备精确型号与数量、DP/TP/PP、容器或环境身份 | “同型号”不保证 kernel、graph、collective 或 allocator 相同 |
-| workload | 固定 request id、文本/控制 Token、图片数与原始尺寸、processor 实际网格、`visual_tokens`、总输入与输出长度、sampling/质量规则 | 图片像素不是语言侧视觉 Token；应按[输入处理](../02-qwen-vl-native-model/01-input-processor.md)的 `prod(grid)/m²` 记账 |
+| workload | 固定 request id、文本/控制 Token、图片数与原始尺寸、processor 实际网格、`visual_tokens`、总输入与输出长度、sampling、`quality_rule_id` 与三态质量结果 | 图片像素不是语言侧视觉 Token；应按[输入处理](../02-qwen-vl-native-model/01-input-processor.md)的 `prod(grid)/m²` 记账；未评估质量不能默认为通过 |
 | load | open/closed loop、到达分布与随机种子、offered request rate、max concurrency、请求 mix、运行时长 | `request_rate` 和 `max_concurrency` 回答不同问题；限并发可使实际到达率低于 offered load |
 | measurement | client/server 测量面、单调时钟、warm-up 条件、`(w0,w1]`、drain、重跑次数、profiler on/off | 服务端与客户端时间戳不能交叉相减；profile 会改变被测程序 |
 
@@ -50,7 +50,7 @@
 
 ### 4. 保留原始记录再聚合
 
-[RequestObservation](../../labs/benchmark/schema.py)保存 request id、输入/视觉/输出 Token、同一测量面的 `start_ms`、每个 Token 事件、独立 `end_ms`、终态、质量与 workload metadata。`first_token_ms=None` 明确表示零输出，不用 `0` 伪造 TTFT。
+[RequestObservation](../../labs/benchmark/schema.py)保存 request id、输入/视觉/输出 Token、同一测量面的 `start_ms`、每个 Token 事件、独立 `end_ms`、终态、质量与 workload metadata。`first_token_ms=None` 明确表示零输出，不用 `0` 伪造 TTFT。`quality_pass` 必须解释为 `true/false/null`：`null` 是未评估，不是通过；可发布的质量门还应在 raw record 中保留非空 `quality_rule_id`，使阈值、数据版本或评分器变更可追溯。
 
 [summarize.py](../../labs/benchmark/summarize.py)与服务 API 解耦：adapter 只负责把 HTTP/SSE、RPC 或离线 runner 事件翻译成 JSONL；纯函数负责百分位和窗口聚合。CLI 输出同时带 summary 和原始 observations，GPU/NPU 结果可以复用同一 downstream 检查。
 
@@ -64,10 +64,10 @@
 
 1. `environment.json`：版本、硬件、拓扑、配置和验证状态；
 2. `workload.json`：数据集 identity、request mix、visual-token 账本、到达分布/种子；
-3. `observations.jsonl`：未经聚合的请求/Token 事件、终态、质量与 metadata；
-4. `summary.jsonl`：窗口边界、eligible/undefined counts、P50/P90/P99、请求/输出吞吐与 Goodput 输入；
+3. `observations.jsonl`：未经聚合的请求/Token 事件、终态、三态质量、`quality_rule_id` 与 metadata；
+4. `summary.jsonl`：窗口边界、eligible/undefined counts、mean/P50/P90/P99、TTFT/ITL max、请求/输出吞吐、ITL interval 分布与 Goodput 输入；
 5. `profile/`：独立诊断窗口和采集开销说明；
-6. `quality.json`：任务相关质量规则和 GPU/NPU 对照结果。
+6. `quality.json`：`quality_rule_id` 对应的任务规则、阈值、数据/评分器版本和 GPU/NPU 对照结果；summary 中同时核对 quality defined/pass/fail/undefined 与 rule-defined counts。
 
 任何真实设备结果都要标 `Verified`；本仓库的纯 Python 聚合器为 `Syntax/Logic Checked`，未运行 GPU/NPU workload 的章节结论为 `Hardware Required`。
 

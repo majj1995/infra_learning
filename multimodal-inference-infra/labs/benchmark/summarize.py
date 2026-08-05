@@ -49,7 +49,9 @@ def summarize(
     ``end_ms`` is in ``(window_start_ms, window_end_ms]``. Output throughput
     counts successful token events in that same wall-clock window, whether a
     request started before it or completed after it. Goodput fields are the
-    strict-window inputs needed to apply a separately declared SLO.
+    strict-window inputs needed to apply a separately declared SLO. Only an
+    explicit ``quality_pass is True`` enters the quality-pass candidate set;
+    an unevaluated ``None`` never becomes an implicit pass.
     """
     if not observations:
         raise ValueError("observations must not be empty")
@@ -83,6 +85,14 @@ def summarize(
         observation.tpot_ms
         for observation in successful
         if observation.tpot_ms is not None
+    ]
+    itl_eligible_observations = [
+        observation for observation in successful if observation.itls_ms
+    ]
+    itl_values = [
+        interval
+        for observation in itl_eligible_observations
+        for interval in observation.itls_ms
     ]
 
     successful_output_events = sum(
@@ -119,14 +129,36 @@ def summarize(
         "e2e_eligible_count": len(e2e_values),
         "ttft_eligible_count": len(ttft_values),
         "tpot_eligible_count": len(tpot_values),
+        "itl_eligible_request_count": len(itl_eligible_observations),
+        "itl_interval_count": len(itl_values),
         "successful_output_token_event_count": successful_output_events,
         "partial_failed_output_token_event_count": partial_failed_output_events,
         "request_throughput_requests_per_s": len(successful) / duration_s,
         "output_throughput_tokens_per_s": successful_output_events / duration_s,
         "goodput_completion_count": len(completed),
         "goodput_success_count": len(successful),
+        "quality_evaluation_defined_count": sum(
+            observation.quality_pass is not None for observation in completed
+        ),
+        "quality_pass_count": sum(
+            observation.quality_pass is True for observation in completed
+        ),
+        "quality_fail_count": sum(
+            observation.quality_pass is False for observation in completed
+        ),
+        "quality_undefined_count": sum(
+            observation.quality_pass is None for observation in completed
+        ),
+        "quality_rule_defined_count": sum(
+            observation.quality_rule_id is not None for observation in completed
+        ),
+        "goodput_success_and_quality_pass_count": sum(
+            observation.status == "success" and observation.quality_pass is True
+            for observation in completed
+        ),
+        # Backward-compatible name; its semantics are now also strict ``is True``.
         "goodput_success_and_quality_count": sum(
-            observation.status == "success" and observation.quality_pass
+            observation.status == "success" and observation.quality_pass is True
             for observation in completed
         ),
         "goodput_e2e_defined_count": len(completed),
@@ -137,39 +169,74 @@ def summarize(
             observation.tpot_ms is not None for observation in completed
         ),
     }
-    _add_percentiles(result, "e2e", e2e_values, unit_suffix="ms")
-    _add_percentiles(result, "ttft", ttft_values, unit_suffix="ms")
-    _add_percentiles(result, "tpot", tpot_values, unit_suffix="ms_per_token")
+    _add_distribution(result, "e2e", e2e_values, unit_suffix="ms")
+    _add_distribution(
+        result, "ttft", ttft_values, unit_suffix="ms", include_max=True
+    )
+    _add_distribution(
+        result, "tpot", tpot_values, unit_suffix="ms_per_token"
+    )
+    _add_distribution(
+        result, "itl", itl_values, unit_suffix="ms", include_max=True
+    )
 
     for status in ("failed", "cancelled", "timeout"):
         status_observations = [
             observation for observation in completed if observation.status == status
         ]
-        _add_percentiles(
+        status_e2e_values = [
+            observation.e2e_ms for observation in status_observations
+        ]
+        status_ttft_values = [
+            observation.ttft_ms
+            for observation in status_observations
+            if observation.ttft_ms is not None
+        ]
+        status_tpot_values = [
+            observation.tpot_ms
+            for observation in status_observations
+            if observation.tpot_ms is not None
+        ]
+        status_itl_eligible_observations = [
+            observation for observation in status_observations if observation.itls_ms
+        ]
+        status_itl_values = [
+            interval
+            for observation in status_itl_eligible_observations
+            for interval in observation.itls_ms
+        ]
+        result[f"{status}_e2e_eligible_count"] = len(status_e2e_values)
+        result[f"{status}_ttft_eligible_count"] = len(status_ttft_values)
+        result[f"{status}_tpot_eligible_count"] = len(status_tpot_values)
+        result[f"{status}_itl_eligible_request_count"] = len(
+            status_itl_eligible_observations
+        )
+        result[f"{status}_itl_interval_count"] = len(status_itl_values)
+        _add_distribution(
             result,
             f"{status}_e2e",
-            [observation.e2e_ms for observation in status_observations],
+            status_e2e_values,
             unit_suffix="ms",
         )
-        _add_percentiles(
+        _add_distribution(
             result,
             f"{status}_ttft",
-            [
-                observation.ttft_ms
-                for observation in status_observations
-                if observation.ttft_ms is not None
-            ],
+            status_ttft_values,
             unit_suffix="ms",
+            include_max=True,
         )
-        _add_percentiles(
+        _add_distribution(
             result,
             f"{status}_tpot",
-            [
-                observation.tpot_ms
-                for observation in status_observations
-                if observation.tpot_ms is not None
-            ],
+            status_tpot_values,
             unit_suffix="ms_per_token",
+        )
+        _add_distribution(
+            result,
+            f"{status}_itl",
+            status_itl_values,
+            unit_suffix="ms",
+            include_max=True,
         )
     return result
 
@@ -252,6 +319,22 @@ def _add_percentiles(
         percentile_label = int(q * 100)
         key = f"{prefix}_p{percentile_label}_{unit_suffix}"
         result[key] = percentile(values, q) if values else None
+
+
+def _add_distribution(
+    result: dict[str, Optional[float]],
+    prefix: str,
+    values: list[float],
+    *,
+    unit_suffix: str,
+    include_max: bool = False,
+) -> None:
+    result[f"{prefix}_mean_{unit_suffix}"] = (
+        sum(values) / len(values) if values else None
+    )
+    _add_percentiles(result, prefix, values, unit_suffix=unit_suffix)
+    if include_max:
+        result[f"{prefix}_max_{unit_suffix}"] = max(values) if values else None
 
 
 def _open_text(path: str, mode: str, standard_stream: TextIO) -> tuple[TextIO, bool]:

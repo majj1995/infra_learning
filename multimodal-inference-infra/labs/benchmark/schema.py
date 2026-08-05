@@ -15,8 +15,11 @@ class RequestObservation:
 
     ``end_ms`` is the explicit protocol terminal event, not an alias for the
     final token timestamp. ``first_token_ms`` is ``None`` when no token was
-    emitted. Optional fields describe outcome and workload without coupling
-    this schema to an HTTP, RPC, or serving-engine response type.
+    emitted. ``quality_pass`` is deliberately three-state: ``True`` and
+    ``False`` are evaluated outcomes, while ``None`` means no quality result
+    exists. ``quality_rule_id`` preserves the identity of the declared rule.
+    Optional fields keep the schema independent of any HTTP, RPC, or
+    serving-engine response type.
     """
 
     request_id: str
@@ -28,7 +31,8 @@ class RequestObservation:
     token_times_ms: list[float]
     end_ms: float
     status: str = "success"
-    quality_pass: bool = True
+    quality_pass: Optional[bool] = None
+    quality_rule_id: Optional[str] = None
     workload_metadata: dict[str, Any] = field(default_factory=dict)
     measurement_plane: str = "server"
     error_type: Optional[str] = None
@@ -45,8 +49,13 @@ class RequestObservation:
         if self.status not in TERMINAL_STATUSES:
             allowed = ", ".join(sorted(TERMINAL_STATUSES))
             raise ValueError(f"status must be one of: {allowed}")
-        if not isinstance(self.quality_pass, bool):
-            raise ValueError("quality_pass must be a boolean")
+        if self.quality_pass is not None and not isinstance(self.quality_pass, bool):
+            raise ValueError("quality_pass must be true, false, or null")
+        if self.quality_rule_id is not None and (
+            not isinstance(self.quality_rule_id, str)
+            or not self.quality_rule_id.strip()
+        ):
+            raise ValueError("quality_rule_id must be a non-empty string or null")
         if not isinstance(self.measurement_plane, str) or not self.measurement_plane.strip():
             raise ValueError("measurement_plane must be a non-empty string")
         if not isinstance(self.workload_metadata, dict):
@@ -123,6 +132,7 @@ class RequestObservation:
             "end_ms": self.end_ms,
             "status": self.status,
             "quality_pass": self.quality_pass,
+            "quality_rule_id": self.quality_rule_id,
             "workload_metadata": dict(self.workload_metadata),
             "measurement_plane": self.measurement_plane,
             "error_type": self.error_type,

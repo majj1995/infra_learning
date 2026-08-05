@@ -9,13 +9,13 @@
 - 引擎/后端/驱动版本、硬件型号数量与拓扑；
 - 输入/输出长度分布、媒体数量和形状、数据集/固定请求标识；
 - 到达过程、offered request rate 或 max concurrency、持续时间、预热和随机种子；
-- 计时位置与单调时钟、流式协议、成功/超时/取消/质量规则。
+- 计时位置与单调时钟、流式协议、成功/超时/取消、非空 `quality_rule_id` 与三态质量规则。
 
 缺少这些字段的指标只能用于本次诊断线索，不能作为跨版本结论。
 
 ## 必需事件日志
 
-每请求至少保存：`request_id`、服务端 `server_arrival_time/server_emit_times/server_done_time`，或客户端 `client_send_time/client_receive_times/client_done_time`；另存 `scheduled_time`（若可得）、输入/输出 Token 数、终态（成功、失败、取消、超时）、错误类型和质量判定。`*_done_time` 是协议显式的终态事件，不能从最后 Token 时间暗推；同一指标只用一个测量面的单调时间戳，服务端与客户端事件禁止同名覆盖或交叉相减。
+每请求至少保存：`request_id`、服务端 `server_arrival_time/server_emit_times/server_done_time`，或客户端 `client_send_time/client_receive_times/client_done_time`；另存 `scheduled_time`（若可得）、输入/输出 Token 数、终态（成功、失败、取消、超时）、错误类型、`quality_pass=true/false/null` 和 `quality_rule_id`。`null` 表示未评估，不是通过。`*_done_time` 是协议显式的终态事件，不能从最后 Token 时间暗推；同一指标只用一个测量面的单调时间戳，服务端与客户端事件禁止同名覆盖或交叉相减。
 
 ## 指标定义与报告规则
 
@@ -29,7 +29,7 @@
 | 输出吞吐 | 同一事件窗口内、成功请求的 Token 发出事件 | token/s 与事件数 | 测量面、EOS/隐藏 Token、失败部分输出 | 把完整请求全计入完成窗口；平均每请求速率冒充系统吞吐 |
 | 并发 | 请求到达/完成事件构造的 `C(t)` | max、时间均值、时间加权 P50/P99，request | 是否包含队列；按各恒定区间持续时间加权 | 只报配置的 max concurrency；对事件采样点直接求百分位 |
 | 利用率 | 工具原始计数器时间序列 | mean、P50/P99/max，带 `%`/ratio | 工具、计数器、设备、采样周期 | 仅写“GPU 利用率”；跨资源求一个平均 |
-| Goodput | `(w0,w1]` 内 `t_done` 的全部终态请求逐个判定 | good request/s、good/`R_done`、各终态、各指标 undefined counts | 与吞吐相同测量面/窗口、完整 SLO、offered load、严格 undefined 失败规则 | 改用 arrival cohort；静默排除 TPOT 未定义的单 Token 请求；把总吞吐改名 goodput |
+| Goodput | `(w0,w1]` 内 `t_done` 的全部终态请求逐个判定 | good request/s、good/`R_done`、质量 defined/pass/fail/undefined、各终态、各指标 undefined counts | 与吞吐相同测量面/窗口、`quality_rule_id`、完整 SLO、offered load、严格 undefined 失败规则 | 把 `quality_pass=null` 当通过；改用 arrival cohort；静默排除 TPOT 未定义的单 Token 请求；把总吞吐改名 goodput |
 
 ## 聚合顺序
 
