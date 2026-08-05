@@ -32,3 +32,45 @@ kv_cache_bytes = batch_size × num_layers × 2(K,V) × num_kv_heads
 ```
 
 该基线只描述张量载荷：不包含页表、对齐、allocator 预留、元数据、量化尺度或运行时工作区。所有维度和每元素字节数必须为正数；否则 [shape_math.py](../labs/common/shape_math.py) 会抛出 `ValueError`。
+
+## Qwen2.5-VL-7B 教学形状记录
+
+下表固定到 `Qwen/Qwen2.5-VL-7B-Instruct@cc594898137f460bfe9f0759e9844b3ce807cfb5` 和 Transformers `v5.9.0`。它是由 checkpoint 配置与本页公式推导出的**教学样例**，不是本仓库在当前机器上的 weight-backed 观测；真正执行 [trace_qwen_vl.py](../labs/model_trace/trace_qwen_vl.py) 需要模型权重与兼容硬件，因此验证状态为 **Hardware Required**。
+
+教学请求假定 processor 为单张图片给出 `image_grid_thw=[[1,32,48]]`，因此原始 patch 数为 `1×32×48=1536`。checkpoint 的 `spatial_merge_size=2`，调用 [shape_math.py](../labs/common/shape_math.py) 中同一公式得到：
+
+```text
+merged visual tokens = 1 × (32 / 2) × (48 / 2) = 384
+```
+
+再假定文本与特殊 token 共 96 个，则送入 decoder 的总序列长为 `S=384+96=480`。
+
+| 位置 | 教学形状 | 形状来源 |
+| --- | --- | --- |
+| `processor.pixel_values` | `[1536, 1176]` | `1176 = 3 × temporal_patch_size(2) × patch_size(14)^2` |
+| `processor.image_grid_thw` | `[1, 3]`，值 `[[1,32,48]]` | processor 元数据 |
+| patch embedding 输出 | `[1536, 1280]` | 1536 patches，视觉 hidden size 1280 |
+| 单视觉层的 Q/K/V | 各 `[1536, 16, 80]` | 16 heads，`head_dim=1280/16=80`；window attention 只改变分组，不改变该逻辑形状 |
+| patch merger 输出 | `[384, 3584]` | 每 2×2 空间块合并为一个语言宽度向量 |
+| `input_ids` / `attention_mask` | `[1, 480]` | 384 个视觉占位符 + 96 个文本/特殊 token |
+| 融合后的 `inputs_embeds` | `[1, 480, 3584]` | 视觉特征按占位符位置写入语言 embedding 序列 |
+| 多模态 `position_ids` | `[3, 1, 480]` | temporal / height / width 三条 MRoPE 坐标轴 |
+| 单语言层 Q | `[1, 28, 480, 128]` | 28 query heads，`head_dim=3584/28=128` |
+| 单语言层 K/V | 各 `[1, 4, 480, 128]` | 4 KV heads；GQA 在注意力计算时共享 K/V |
+| 每个 decoder layer 输入/输出 | `[1, 480, 3584]` | residual stream 保持宽度与序列长 |
+| 完整 logits | `[1, 480, 152064]` | checkpoint vocabulary size 152064 |
+| next-token 决策切片 | `[1, 152064]` | 仅取序列最后位置再做 greedy `argmax` |
+
+BF16 下，若为全部 28 层保存连续 KV，纯载荷为：
+
+```text
+1 × 28 × 2 × 4 × 480 × 128 × 2 bytes
+= 27,525,120 bytes
+= 26.25 MiB
+```
+
+该结果正是通用 `kv_cache_bytes` 公式在 `batch_size=1`、`num_layers=28`、`num_kv_heads=4`、`sequence_length=480`、`head_dim=128`、`bytes_per_element=2` 下的实例化，不含 allocator、分页和对齐开销。
+
+### 来源差异与禁止外推
+
+技术报告表格中的 7B 视觉 FFN 宽度 3456、词表 151646 与固定 checkpoint 配置中的 3420、152064 不一致。上表为可执行 trace 服务，故只采用 checkpoint 数值；报告数字不参与参数量或形状计算。Qwen3-VL、Qwen3.5 与 Qwen3.6 也不得套用这张 Qwen2.5-VL 表，版本边界见[来源登记表](source-registry.md)。
